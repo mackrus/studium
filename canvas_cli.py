@@ -1,6 +1,10 @@
 import os
 import requests
 import typer
+import json
+from datetime import datetime
+from pathlib import Path
+from enum import Enum
 from dotenv import load_dotenv, set_key
 from rich.console import Console
 from rich.table import Table
@@ -14,8 +18,18 @@ console = Console()
 ENV_PATH = ".env"
 load_dotenv(ENV_PATH)
 
+# Cache setup
+CACHE_DIR = Path.home() / ".cache" / "studium"
+CACHE_FILE = CACHE_DIR / "assignments.json"
+
 # Using the official instructure domain for Uppsala University (Studium)
 BASE_URL = "https://uppsala.instructure.com/api/v1"
+
+
+class OutputFormat(str, Enum):
+    TABLE = "table"
+    SKETCHYBAR = "sketchybar"
+    JSON = "json"
 
 
 def get_headers():
@@ -87,6 +101,61 @@ def status():
             )
 
 
+def fetch_all_assignments(limit: int = 5):
+    """Fetch all upcoming assignments from Canvas API."""
+    headers = get_headers()
+    courses_res = requests.get(
+        f"{BASE_URL}/courses?enrollment_state=active", headers=headers
+    )
+
+    if courses_res.status_code != 200:
+        console.print(
+            f"[bold red]Error:[/bold red] Could not fetch courses (HTTP {courses_res.status_code})."
+        )
+        return None
+
+    courses = courses_res.json()
+    all_assignments = []
+
+    for course in courses:
+        if "id" not in course:
+            continue
+
+        params = {"bucket": "upcoming", "per_page": limit}
+        a_res = requests.get(
+            f"{BASE_URL}/courses/{course['id']}/assignments",
+            headers=headers,
+            params=params,
+        )
+
+        if a_res.status_code == 200:
+            for a in a_res.json():
+                all_assignments.append(
+                    {
+                        "course_code": course.get("course_code", "N/A"),
+                        "name": a["name"],
+                        "due_at": a.get("due_at"),
+                        "html_url": a.get("html_url"),
+                    }
+                )
+
+    return {"last_updated": datetime.now().isoformat(), "assignments": all_assignments}
+
+
+@app.command()
+def sync(limit: int = typer.Option(5, help="Number of assignments per course.")):
+    """Fetch assignments and update the local cache."""
+    data = fetch_all_assignments(limit)
+    if not data:
+        raise typer.Exit(1)
+
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(CACHE_FILE, "w") as f:
+        json.dump(data, f, indent=2)
+
+    console.print(f"[bold green]Success![/bold green] Cache updated at {CACHE_FILE}")
+
+
 @app.command()
 def courses():
     """List all active courses."""
@@ -112,46 +181,53 @@ def courses():
 
 
 @app.command()
-def assignments(limit: int = typer.Option(5, help="Number of assignments per course.")):
+def assignments(
+    limit: int = typer.Option(5, help="Number of assignments per course."),
+    format: OutputFormat = typer.Option(OutputFormat.TABLE, help="Output format."),
+    force: bool = typer.Option(False, "--force", "-f", help="Force refresh from API."),
+):
     """List upcoming assignments."""
-    headers = get_headers()
-    courses_res = requests.get(
-        f"{BASE_URL}/courses?enrollment_state=active", headers=headers
-    )
+    # Use cache if available and not forced
+    if not force and CACHE_FILE.exists():
+        with open(CACHE_FILE, "r") as f:
+            data = json.load(f)
+    else:
+        # Refresh cache
+        data = fetch_all_assignments(limit)
+        if not data:
+            raise typer.Exit(1)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with open(CACHE_FILE, "w") as f:
+            json.dump(data, f, indent=2)
 
-    if courses_res.status_code != 200:
-        console.print(
-            f"[bold red]Error:[/bold red] Could not fetch courses (HTTP {courses_res.status_code})."
+    assignments_list = data.get("assignments", [])
+
+    if format == OutputFormat.JSON:
+        console.print_json(json.dumps(data))
+    elif format == OutputFormat.SKETCHYBAR:
+        count = len(assignments_list)
+        # Use an icon + count format for Sketchybar
+        icon = "󰑫"
+        if count == 0:
+            console.print(f"{icon} 0")
+        else:
+            console.print(f"{icon} {count}")
+    else:
+        # Default: Table
+        table = Table(
+            title=f"Upcoming Assignments (Cached: {data.get('last_updated', 'Unknown')})"
         )
-        raise typer.Exit(1)
+        table.add_column("Course", style="green")
+        table.add_column("Assignment", style="yellow")
+        table.add_column("Due Date", style="red")
 
-    courses = courses_res.json()
-
-    table = Table(title=f"Upcoming Assignments (Top {limit})")
-    table.add_column("Course", style="green")
-    table.add_column("Assignment", style="yellow")
-    table.add_column("Due Date", style="red")
-
-    for course in courses:
-        if "id" not in course:
-            continue
-
-        params = {"bucket": "upcoming", "per_page": limit}
-        a_res = requests.get(
-            f"{BASE_URL}/courses/{course['id']}/assignments",
-            headers=headers,
-            params=params,
-        )
-
-        if a_res.status_code == 200:
-            for a in a_res.json():
-                table.add_row(
-                    course.get("course_code", "N/A"),
-                    a["name"],
-                    a.get("due_at", "No Date"),
-                )
-
-    console.print(table)
+        for a in assignments_list:
+            table.add_row(
+                a.get("course_code", "N/A"),
+                a.get("name", "N/A"),
+                a.get("due_at", "No Date"),
+            )
+        console.print(table)
 
 
 if __name__ == "__main__":

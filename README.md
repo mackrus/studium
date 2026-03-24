@@ -36,8 +36,25 @@ studium courses
 
 List upcoming assignments:
 ```bash
+# Display a table (cached by default)
 studium assignments
+
+# Force a refresh from the API
+studium assignments --force
+
+# Get a Sketchybar-formatted string (󰑫 3)
+studium assignments --format sketchybar
 ```
+
+Sync with Canvas (updates the local cache at `~/.cache/studium/assignments.json`):
+```bash
+studium sync
+```
+
+## Extensions
+
+### Sketchybar (macOS)
+Scripts and setup instructions for integration with Sketchybar are available in the [`contrib/sketchybar/`](contrib/sketchybar/) directory.
 
 ## Development
 
