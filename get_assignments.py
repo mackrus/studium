@@ -1,6 +1,5 @@
 import os
 import requests
-from datetime import datetime
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -21,7 +20,6 @@ def get_active_assignments():
         return
 
     courses = courses_res.json()
-    now = datetime.utcnow().isoformat() + "Z"
 
     print(f"{'COURSE':<30} | {'ASSIGNMENT':<40} | {'DUE DATE'}")
     print("-" * 85)
