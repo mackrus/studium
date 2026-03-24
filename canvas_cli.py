@@ -133,6 +133,7 @@ def fetch_all_assignments(limit: int = 5):
                 all_assignments.append(
                     {
                         "course_code": course.get("course_code", "N/A"),
+                        "course_name": course.get("name", "N/A"),
                         "name": a["name"],
                         "due_at": a.get("due_at"),
                         "html_url": a.get("html_url"),
