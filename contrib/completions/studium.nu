@@ -10,10 +10,19 @@ module studium {
 
     export def "studium courses" []
 
+    export def "studium announcements" [
+        --limit: int # Number of announcements to show
+    ]
+
+    export def "studium browser" [
+        id: string = "latest" # Course ID, Assignment ID, or 'latest'
+    ]
+
     export def "studium assignments" [
         --limit: int # Number of assignments per course
         --format: string # Output format (table, sketchybar, json)
         --force # Force refresh from API
+        --course: string # Filter by course code
     ]
 
     export def "studium config" []

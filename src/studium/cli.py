@@ -1,5 +1,6 @@
 import json
 import os
+import webbrowser
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -296,11 +297,98 @@ def courses():
     console.print(table)
 
 
+def get_relative_time(dt: datetime) -> str:
+    """Return a human-readable relative time string."""
+    now = datetime.now().astimezone()
+    diff = dt.astimezone() - now
+    seconds = diff.total_seconds()
+
+    if seconds < 0:
+        return "Passed"
+
+    days = int(seconds // 86400)
+    hours = int((seconds % 86400) // 3600)
+    minutes = int((seconds % 3600) // 60)
+
+    if days > 0:
+        return f"{days}d {hours}h"
+    if hours > 0:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+@app.command()
+def announcements(
+    limit: int = typer.Option(10, help="Number of announcements to show."),
+):
+    """List recent announcements across all courses."""
+    data = fetch_announcements(limit)
+    if not data:
+        console.print("[yellow]No recent announcements found.[/yellow]")
+        return
+
+    table = Table(title="Recent Announcements")
+    table.add_column("Posted", style="cyan")
+    table.add_column("Course", style="magenta")
+    table.add_column("Announcement")
+
+    for a in data:
+        posted_at = a.get("posted_at", "N/A")
+        if posted_at != "N/A":
+            dt = datetime.fromisoformat(posted_at.replace("Z", "+00:00"))
+            posted_at = dt.astimezone().strftime("%Y-%m-%d %H:%M")
+
+        linked_title = f"[link={a.get('url', '')}]{a.get('title', 'Untitled')}[/link]"
+        table.add_row(posted_at, a.get("course", "Unknown"), linked_title)
+
+    console.print(table)
+
+
+@app.command()
+def browser(
+    id: str = typer.Argument(
+        "latest", help="Course ID, Assignment ID, or 'latest' for closest deadline."
+    ),
+):
+    """Open a course or assignment in the browser."""
+    url = f"{BASE_WEB_URL}"
+
+    if id == "latest":
+        if CACHE_FILE.exists():
+            with open(CACHE_FILE) as f:
+                data = json.load(f)
+
+            assigns = data.get("assignments", [])
+            if assigns:
+                # Sort by due_at
+                valid_assigns = [a for a in assigns if a.get("due_at")]
+                if valid_assigns:
+                    latest = min(
+                        valid_assigns,
+                        key=lambda x: datetime.fromisoformat(
+                            x["due_at"].replace("Z", "+00:00")
+                        ),
+                    )
+                    url = latest.get("html_url", url)
+        else:
+            console.print("[yellow]Cache not found. Run 'studium sync' first.[/yellow]")
+            return
+    elif id.isdigit():
+        # Heuristic: IDs > 100000 are likely courses or assignments
+        # In Canvas, /courses/ID or /assignments/ID works if you have the full URL,
+        # but here we just try to guess if it's a course.
+        url = f"{BASE_WEB_URL}/courses/{id}"
+
+    console.print(f"Opening [link={url}]{url}[/link]...")
+    webbrowser.open(url)
+
+
 @app.command()
 def assignments(
     limit: int = typer.Option(5, help="Number of assignments per course."),
     format: OutputFormat = typer.Option(OutputFormat.TABLE, help="Output format."),
     force: bool = typer.Option(False, "--force", "-f", help="Force refresh from API."),
+    course: str = typer.Option(None, "--course", "-c", help="Filter by course code."),
 ):
     """List upcoming assignments."""
     # Use cache if available and not forced
@@ -322,6 +410,16 @@ def assignments(
 
     assignments_list = data.get("assignments", [])
 
+    # Filter by course
+    if course:
+        course = course.lower()
+        assignments_list = [
+            a
+            for a in assignments_list
+            if course in a.get("course_code", "").lower()
+            or course in a.get("course_name", "").lower()
+        ]
+
     if format == OutputFormat.JSON:
         console.print_json(json.dumps(data))
     elif format == OutputFormat.SKETCHYBAR:
@@ -340,12 +438,14 @@ def assignments(
         table.add_column("Course", style="green")
         table.add_column("Assignment", style="yellow")
         table.add_column("Due Date")
+        table.add_column("Due In", style="bold cyan")
 
         now = datetime.now()
 
         for a in assignments_list:
             due_at_str = a.get("due_at")
             due_display = "No Date"
+            due_in = "N/A"
             style = ""
 
             if due_at_str:
@@ -357,10 +457,12 @@ def assignments(
                     diff = due_date_local - now.astimezone()
 
                     due_display = due_date_local.strftime("%Y-%m-%d %H:%M")
+                    due_in = get_relative_time(due_date_local)
 
                     if diff.total_seconds() < 0:
                         style = "dim red"
                         due_display += " (OVERDUE)"
+                        due_in = "Passed"
                     elif diff.days < 1:
                         style = "bold red"
                     elif diff.days < 3:
@@ -376,6 +478,7 @@ def assignments(
                 a.get("course_code", "Unknown"),
                 f"[link={a.get('html_url', '')}]{a.get('name', 'Untitled')}[/link]",
                 due_display,
+                due_in,
                 style=style,
             )
         console.print(table)

@@ -49,20 +49,35 @@ studium courses
 
 List upcoming assignments:
 ```bash
-# Display a table (cached by default)
+# Display a table with countdown timers
 studium assignments
+
+# Filter by course code
+studium assignments --course 1FA603
 
 # Force a refresh from the API and update the cache
 studium assignments --force
 
-# Get a status-bar-formatted string (󰑫 3) for Sketchybar, Polybar, Waybar, etc.
+# Get a status-bar-formatted string (󰑫 3)
 studium assignments --format sketchybar
-
-# Output raw JSON
-studium assignments --format json
 ```
 
-Sync with Canvas (updates cache and sends macOS notifications):
+List recent announcements:
+```bash
+studium announcements
+```
+
+Open in browser:
+```bash
+# Open the assignment with the closest deadline
+studium browser latest
+
+# Open a specific course or assignment by ID
+studium browser 123456
+```
+
+Sync with Canvas (updates cache and sends macOS/Linux notifications):
+
 ```bash
 studium sync
 ```
