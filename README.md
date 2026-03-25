@@ -1,3 +1,7 @@
+# About UV
+
+This project is built with [UV](https://github.com/uv-http/uv), a command-line tool framework. For installation and setup instructions, visit the [UV GitHub Page](https://github.com/uv-http/uv).
+
 # Studium CLI
 
 A command-line tool for Uppsala University's Canvas instance (Studium).
