@@ -1,6 +1,6 @@
-# About UV
+# About uv
 
-This project is built with [UV](https://github.com/uv-http/uv), a command-line tool framework. For installation and setup instructions, visit the [UV GitHub Page](https://github.com/uv-http/uv).
+This project is built with [uv](https://github.com/uv-http/uv), a command-line tool framework. For installation and setup instructions, visit the [uv GitHub Page](https://github.com/uv-http/uv).
 
 # Studium CLI
 
