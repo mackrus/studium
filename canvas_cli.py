@@ -143,18 +143,90 @@ def fetch_all_assignments(limit: int = 5):
     return {"last_updated": datetime.now().isoformat(), "assignments": all_assignments}
 
 
+def notify(title: str, message: str):
+    """Send a macOS desktop notification."""
+    os.system(
+        f'osascript -e "display notification \\"{message}\\" with title \\"{title}\\""'
+    )
+
+
+def fetch_announcements(limit: int = 5):
+    """Fetch recent announcements from all active courses."""
+    headers = get_headers()
+    # Announcements are technically 'discussion_topics' with is_announcement=True
+    # but the /announcements endpoint is easier
+    courses_res = requests.get(
+        f"{BASE_URL}/courses?enrollment_state=active", headers=headers
+    )
+    if courses_res.status_code != 200:
+        return []
+
+    context_codes = [f"course_{c['id']}" for c in courses_res.json() if "id" in c]
+    if not context_codes:
+        return []
+
+    params = {"context_codes[]": context_codes, "per_page": limit}
+    res = requests.get(f"{BASE_URL}/announcements", headers=headers, params=params)
+
+    if res.status_code == 200:
+        return [
+            {
+                "id": a["id"],
+                "title": a["title"],
+                "course": a.get("context_code", "N/A"),
+                "posted_at": a.get("posted_at"),
+                "url": a.get("html_url"),
+            }
+            for a in res.json()
+        ]
+    return []
+
+
 @app.command()
-def sync(limit: int = typer.Option(5, help="Number of assignments per course.")):
-    """Fetch assignments and update the local cache."""
-    data = fetch_all_assignments(limit)
-    if not data:
+def sync(limit: int = typer.Option(5, help="Number of items per course.")):
+    """Fetch data, update cache, and notify of new items."""
+    # Load old data for comparison
+    old_data = {}
+    if CACHE_FILE.exists():
+        try:
+            with open(CACHE_FILE, "r") as f:
+                old_data = json.load(f)
+        except:
+            pass
+
+    # Fetch new data
+    new_assignments_data = fetch_all_assignments(limit)
+    new_announcements = fetch_announcements(limit)
+
+    if not new_assignments_data:
         raise typer.Exit(1)
+
+    full_data = {
+        "last_updated": datetime.now().isoformat(),
+        "assignments": new_assignments_data["assignments"],
+        "announcements": new_announcements,
+    }
+
+    # Compare and notify
+    old_assign_ids = {a.get("html_url") for a in old_data.get("assignments", [])}
+    for a in full_data["assignments"]:
+        if a.get("html_url") not in old_assign_ids:
+            notify("New Assignment", f"[{a['course_code']}] {a['name']}")
+
+    old_announce_ids = {a.get("id") for a in old_data.get("announcements", [])}
+    for a in full_data["announcements"]:
+        if a.get("id") not in old_announce_ids:
+            notify("New Announcement", f"{a['title']}")
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with open(CACHE_FILE, "w") as f:
-        json.dump(data, f, indent=2)
+        json.dump(full_data, f, indent=2)
 
-    console.print(f"[bold green]Success![/bold green] Cache updated at {CACHE_FILE}")
+    console.print(
+        "[bold green]Success![/bold green] Sync complete. Notification check finished."
+    )
+    # Trigger sketchybar update
+    os.system("sketchybar --trigger studium_update")
 
 
 @app.command()
