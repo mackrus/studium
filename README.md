@@ -4,7 +4,30 @@ A command-line tool for Uppsala University's Canvas instance (Studium).
 
 ## Installation
 
-This tool is built with `uv`. To install it as a global tool:
+1. Install UV
+
+UV is required to run and install this tool. See the UV project on GitHub: https://github.com/uv-http/uv
+
+Recommended installer (curl / wget):
+
+```bash
+# Using curl
+curl -sSfL https://raw.githubusercontent.com/uv-http/uv/main/install.sh | sh
+
+# Or using wget
+wget -qO- https://raw.githubusercontent.com/uv-http/uv/main/install.sh | sh
+```
+
+(Alternatively, on macOS you can use Homebrew: `brew install uv`.)
+
+2. Clone this repository
+
+```bash
+git clone https://github.com/mackrus/studium.git
+cd studium
+```
+
+3. Install as a global tool
 
 ```bash
 uv tool install .
