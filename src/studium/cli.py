@@ -45,6 +45,7 @@ CACHE_FILE = CACHE_DIR / "assignments.json"
 
 # Using the official instructure domain for Uppsala University (Studium)
 BASE_URL = "https://uppsala.instructure.com/api/v1"
+BASE_WEB_URL = "https://studium.uu.se"
 
 
 class OutputFormat(StrEnum):
@@ -279,7 +280,12 @@ def courses():
 
     for course in res.json():
         if "course_code" in course:
-            table.add_row(str(course["id"]), course["course_code"], course["name"])
+            course_id = course["id"]
+            name = course["name"]
+            url = f"{BASE_WEB_URL}/courses/{course_id}"
+            # Rich supports OSC 8 terminal hyperlinks
+            linked_name = f"[link={url}]{name}[/link]"
+            table.add_row(str(course_id), course["course_code"], linked_name)
 
     console.print(table)
 
@@ -362,7 +368,7 @@ def assignments(
 
             table.add_row(
                 a.get("course_code", "Unknown"),
-                a.get("name", "Untitled"),
+                f"[link={a.get('html_url', '')}]{a.get('name', 'Untitled')}[/link]",
                 due_display,
                 style=style,
             )
