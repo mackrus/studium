@@ -6,15 +6,19 @@ A command-line tool for Uppsala University's Canvas instance (Studium).
 
 1. Install UV
 
-UV is required to run and install this tool. See the UV project for platform-specific installation instructions: https://github.com/uv-http/uv
+UV is required to run and install this tool. See the UV project on GitHub: https://github.com/uv-http/uv
 
-Example (macOS with Homebrew):
+Recommended installer (curl / wget):
 
 ```bash
-brew install uv
+# Using curl
+curl -sSfL https://raw.githubusercontent.com/uv-http/uv/main/install.sh | sh
+
+# Or using wget
+wget -qO- https://raw.githubusercontent.com/uv-http/uv/main/install.sh | sh
 ```
 
-Or follow the install instructions on the UV GitHub page.
+(Alternatively, on macOS you can use Homebrew: `brew install uv`.)
 
 2. Clone this repository
 
