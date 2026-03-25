@@ -68,6 +68,21 @@ studium sync
 ```
 *(Local cache is stored at `~/.cache/studium/assignments.json`)*
 
+### Shell Completions
+
+#### Bash, Zsh, Fish, PowerShell
+The CLI uses Typer, which supports automatic completion installation:
+```bash
+studium --install-completion
+```
+
+#### Nushell
+Completions for Nushell are provided in [`contrib/completions/studium.nu`](contrib/completions/studium.nu).
+Add this to your `config.nu`:
+```nushell
+source /path/to/studium/contrib/completions/studium.nu
+```
+
 ## Extensions
 
 ### Sketchybar (macOS)
