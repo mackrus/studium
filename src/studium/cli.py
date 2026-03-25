@@ -15,7 +15,11 @@ config_app = typer.Typer(help="Manage configuration and authentication")
 app.add_typer(config_app, name="config")
 console = Console()
 
-ENV_PATH = ".env"
+# Configuration setup
+CONFIG_DIR = Path.home() / ".config" / "studium"
+ENV_PATH = CONFIG_DIR / ".env"
+if not CONFIG_DIR.exists():
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 load_dotenv(ENV_PATH)
 
 # Cache setup
@@ -191,8 +195,9 @@ def sync(limit: int = typer.Option(5, help="Number of items per course.")):
         try:
             with open(CACHE_FILE, "r") as f:
                 old_data = json.load(f)
-        except:
+        except Exception:
             pass
+
 
     # Fetch new data
     new_assignments_data = fetch_all_assignments(limit)

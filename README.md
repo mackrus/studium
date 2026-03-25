@@ -4,32 +4,21 @@ A command-line tool for Uppsala University's Canvas instance (Studium).
 
 ## Installation
 
-1. Install UV
+### 1. Install UV
 
-UV is required to run and install this tool. See the UV project on GitHub: https://github.com/uv-http/uv
-
-Recommended installer (curl / wget):
+UV is required to run and install this tool. See the [UV documentation](https://github.com/astral-sh/uv).
 
 ```bash
-# Using curl
-curl -sSfL https://raw.githubusercontent.com/uv-http/uv/main/install.sh | sh
-
-# Or using wget
-wget -qO- https://raw.githubusercontent.com/uv-http/uv/main/install.sh | sh
+curl -sSfL https://astral-sh.uv.io/install.sh | sh
 ```
 
-(Alternatively, on macOS you can use Homebrew: `brew install uv`.)
+### 2. Install the CLI
 
-2. Clone this repository
+You can install it directly from the source:
 
 ```bash
 git clone https://github.com/mackrus/studium.git
 cd studium
-```
-
-3. Install as a global tool
-
-```bash
 uv tool install .
 ```
 
@@ -44,6 +33,7 @@ You will need an API Access Token from Studium:
 ```bash
 studium config set-token <YOUR_TOKEN>
 ```
+*(Configuration is stored in `~/.config/studium/.env`)*
 
 ## Usage
 
@@ -62,17 +52,21 @@ List upcoming assignments:
 # Display a table (cached by default)
 studium assignments
 
-# Force a refresh from the API
+# Force a refresh from the API and update the cache
 studium assignments --force
 
 # Get a Sketchybar-formatted string (󰑫 3)
 studium assignments --format sketchybar
+
+# Output raw JSON
+studium assignments --format json
 ```
 
-Sync with Canvas (updates the local cache at `~/.cache/studium/assignments.json`):
+Sync with Canvas (updates cache and sends macOS notifications):
 ```bash
 studium sync
 ```
+*(Local cache is stored at `~/.cache/studium/assignments.json`)*
 
 ## Extensions
 
