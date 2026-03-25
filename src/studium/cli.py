@@ -12,8 +12,14 @@ from rich.console import Console
 from rich.table import Table
 
 # Initialize Typer and Rich for pretty terminal output
-app = typer.Typer(help="CLI tool for Uppsala University Canvas (Studium)")
-config_app = typer.Typer(help="Manage configuration and authentication")
+app = typer.Typer(
+    help="CLI tool for Uppsala University Canvas (Studium)",
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+config_app = typer.Typer(
+    help="Manage configuration and authentication",
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
 app.add_typer(config_app, name="config")
 console = Console()
 
