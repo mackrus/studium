@@ -55,7 +55,7 @@ studium assignments
 # Force a refresh from the API and update the cache
 studium assignments --force
 
-# Get a Sketchybar-formatted string (󰑫 3)
+# Get a status-bar-formatted string (󰑫 3) for Sketchybar, Polybar, Waybar, etc.
 studium assignments --format sketchybar
 
 # Output raw JSON
@@ -72,6 +72,29 @@ studium sync
 
 ### Sketchybar (macOS)
 Scripts and setup instructions for integration with Sketchybar are available in the [`contrib/sketchybar/`](contrib/sketchybar/) directory.
+
+### Linux Status Bars (Polybar, Waybar, etc.)
+The `studium assignments --format sketchybar` command outputs a simple string (e.g., `󰑫 3`) that can be used in most Linux status bars.
+
+#### Polybar (X11)
+Add a custom module to your `config.ini`:
+```ini
+[module/studium]
+type = custom/script
+exec = studium assignments --format sketchybar
+interval = 600
+label = %output%
+```
+
+#### Waybar (Wayland)
+Add a custom module to your `config.jsonc`:
+```json
+"custom/studium": {
+    "format": "{}",
+    "interval": 600,
+    "exec": "studium assignments --format sketchybar"
+}
+```
 
 ## Development
 

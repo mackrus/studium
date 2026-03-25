@@ -1,0 +1,12 @@
+[Unit]
+Description=Sync Studium Canvas Assignments
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/studium sync
+# If installed via uv tool:
+# ExecStart=%h/.cargo/bin/studium sync
+
+[Install]
+WantedBy=default.target

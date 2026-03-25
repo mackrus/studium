@@ -1,11 +1,13 @@
+import json
 import os
+from datetime import datetime
+from enum import StrEnum
+from pathlib import Path
+
 import requests
 import typer
-import json
-from datetime import datetime
-from pathlib import Path
-from enum import Enum
 from dotenv import load_dotenv, set_key
+from notifypy import Notify
 from rich.console import Console
 from rich.table import Table
 
@@ -14,6 +16,21 @@ app = typer.Typer(help="CLI tool for Uppsala University Canvas (Studium)")
 config_app = typer.Typer(help="Manage configuration and authentication")
 app.add_typer(config_app, name="config")
 console = Console()
+
+# Global state
+state = {"verbose": False}
+
+
+@app.callback()
+def main(
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v", help="Enable verbose output."
+    ),
+):
+    """Studium CLI tool."""
+    if verbose:
+        state["verbose"] = True
+
 
 # Configuration setup
 CONFIG_DIR = Path.home() / ".config" / "studium"
@@ -30,7 +47,7 @@ CACHE_FILE = CACHE_DIR / "assignments.json"
 BASE_URL = "https://uppsala.instructure.com/api/v1"
 
 
-class OutputFormat(str, Enum):
+class OutputFormat(StrEnum):
     TABLE = "table"
     SKETCHYBAR = "sketchybar"
     JSON = "json"
@@ -48,6 +65,9 @@ def get_headers():
 
     # Clean the token (remove spaces, newlines, etc.)
     token = token.strip().replace(" ", "")
+
+    if state["verbose"]:
+        console.print(f"[dim]Debug: Using token starting with {token[:4]}...[/dim]")
 
     return {
         "Authorization": f"Bearer {token}",
@@ -136,8 +156,8 @@ def fetch_all_assignments(limit: int = 5):
             for a in a_res.json():
                 all_assignments.append(
                     {
-                        "course_code": course.get("course_code", "N/A"),
-                        "course_name": course.get("name", "N/A"),
+                        "course_code": course.get("course_code", "Unknown Course"),
+                        "course_name": course.get("name", "Unnamed Course"),
                         "name": a["name"],
                         "due_at": a.get("due_at"),
                         "html_url": a.get("html_url"),
@@ -148,10 +168,16 @@ def fetch_all_assignments(limit: int = 5):
 
 
 def notify(title: str, message: str):
-    """Send a macOS desktop notification."""
-    os.system(
-        f'osascript -e "display notification \\"{message}\\" with title \\"{title}\\""'
-    )
+    """Send a cross-platform desktop notification."""
+    try:
+        notification = Notify()
+        notification.title = title
+        notification.message = message
+        notification.application_name = "Studium"
+        notification.send()
+    except Exception as e:
+        if state["verbose"]:
+            console.print(f"[dim red]Debug: Notification error: {e}[/dim red]")
 
 
 def fetch_announcements(limit: int = 5):
@@ -177,7 +203,7 @@ def fetch_announcements(limit: int = 5):
             {
                 "id": a["id"],
                 "title": a["title"],
-                "course": a.get("context_code", "N/A"),
+                "course": a.get("context_code", "Unknown Course"),
                 "posted_at": a.get("posted_at"),
                 "url": a.get("html_url"),
             }
@@ -193,11 +219,10 @@ def sync(limit: int = typer.Option(5, help="Number of items per course.")):
     old_data = {}
     if CACHE_FILE.exists():
         try:
-            with open(CACHE_FILE, "r") as f:
+            with open(CACHE_FILE) as f:
                 old_data = json.load(f)
         except Exception:
             pass
-
 
     # Fetch new data
     new_assignments_data = fetch_all_assignments(limit)
@@ -230,8 +255,9 @@ def sync(limit: int = typer.Option(5, help="Number of items per course.")):
     console.print(
         "[bold green]Success![/bold green] Sync complete. Notification check finished."
     )
-    # Trigger sketchybar update
-    os.system("sketchybar --trigger studium_update")
+    # Trigger sketchybar update (macOS only)
+    if os.uname().sysname == "Darwin":
+        os.system("which sketchybar > /dev/null && sketchybar --trigger studium_update")
 
 
 @app.command()
@@ -267,10 +293,14 @@ def assignments(
     """List upcoming assignments."""
     # Use cache if available and not forced
     if not force and CACHE_FILE.exists():
-        with open(CACHE_FILE, "r") as f:
+        if state["verbose"]:
+            console.print("[dim]Debug: Loading data from cache...[/dim]")
+        with open(CACHE_FILE) as f:
             data = json.load(f)
     else:
         # Refresh cache
+        if state["verbose"]:
+            console.print("[dim]Debug: Fetching fresh data from API...[/dim]")
         data = fetch_all_assignments(limit)
         if not data:
             raise typer.Exit(1)
@@ -297,13 +327,44 @@ def assignments(
         )
         table.add_column("Course", style="green")
         table.add_column("Assignment", style="yellow")
-        table.add_column("Due Date", style="red")
+        table.add_column("Due Date")
+
+        now = datetime.now()
 
         for a in assignments_list:
+            due_at_str = a.get("due_at")
+            due_display = "No Date"
+            style = ""
+
+            if due_at_str:
+                try:
+                    # Canvas uses ISO format with Z (UTC)
+                    due_date = datetime.fromisoformat(due_at_str.replace("Z", "+00:00"))
+                    # Convert to local time for comparison
+                    due_date_local = due_date.astimezone()
+                    diff = due_date_local - now.astimezone()
+
+                    due_display = due_date_local.strftime("%Y-%m-%d %H:%M")
+
+                    if diff.total_seconds() < 0:
+                        style = "dim red"
+                        due_display += " (OVERDUE)"
+                    elif diff.days < 1:
+                        style = "bold red"
+                    elif diff.days < 3:
+                        style = "yellow"
+                except Exception as e:
+                    if state["verbose"]:
+                        console.print(
+                            f"[dim red]Debug: Error parsing date: {e}[/dim red]"
+                        )
+                    due_display = due_at_str
+
             table.add_row(
-                a.get("course_code", "N/A"),
-                a.get("name", "N/A"),
-                a.get("due_at", "No Date"),
+                a.get("course_code", "Unknown"),
+                a.get("name", "Untitled"),
+                due_display,
+                style=style,
             )
         console.print(table)
 
