@@ -137,3 +137,4 @@ To run the tool locally without installing:
 ```bash
 uv run studium <command>
 ```
+\n- Auto-versioning enabled via git hook.
