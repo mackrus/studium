@@ -116,3 +116,17 @@ def test_browser_latest(mock_headers, mocker, tmp_path):
     result = runner.invoke(app, ["browser", "latest"])
     assert result.exit_code == 0
     mock_open.assert_called_with("http://test.com")
+
+
+def test_update_command(mocker):
+    mock_run = mocker.patch("subprocess.run")
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0
+    assert "Checking for updates..." in result.stdout
+    mock_run.assert_called_once()
+    # Check if 'uv', 'tool', 'install' are in the command args
+    args = mock_run.call_args[0][0]
+    assert "uv" in args
+    assert "tool" in args
+    assert "install" in args
+    assert "studium.git" in args[3]

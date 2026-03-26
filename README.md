@@ -25,7 +25,7 @@ uv tool install .
 ## Setup
 
 You will need an API Access Token from Studium:
-1. Log in to [Studium](https://studium.uu.se).
+1. Log in to [Studium](https://uppsala.instructure.com).
 2. Go to **Account** > **Settings**.
 3. Scroll to **Approved Integrations** and click **+ New Access Token**.
 4. Copy the token and set it in the CLI:
@@ -65,6 +65,11 @@ studium assignments --format sketchybar
 List recent announcements:
 ```bash
 studium announcements
+```
+
+Update to the latest version:
+```bash
+studium update
 ```
 
 Open in browser:

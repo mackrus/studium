@@ -14,6 +14,8 @@ module studium {
         --limit: int # Number of announcements to show
     ]
 
+    export def "studium update" []
+
     export def "studium browser" [
         id: string = "latest" # Course ID, Assignment ID, or 'latest'
     ]

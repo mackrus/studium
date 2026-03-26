@@ -52,7 +52,7 @@ CACHE_FILE = CACHE_DIR / "assignments.json"
 
 # Using the official instructure domain for Uppsala University (Studium)
 BASE_URL = "https://uppsala.instructure.com/api/v1"
-BASE_WEB_URL = "https://studium.uu.se"
+BASE_WEB_URL = "https://uppsala.instructure.com"
 
 
 class OutputFormat(StrEnum):
@@ -482,6 +482,35 @@ def assignments(
                 style=style,
             )
         console.print(table)
+
+
+@app.command()
+def update():
+    """Update the CLI to the latest version."""
+    import subprocess
+
+    console.print("Checking for updates...")
+    try:
+        # Run uv tool install to update from the git repository
+        # This is the standard way to update a tool installed via uv
+        cmd = ["uv", "tool", "install", "git+https://github.com/mackrus/studium.git"]
+        console.print(f"Running: [bold cyan]{' '.join(cmd)}[/bold cyan]")
+
+        # We use check=True to raise an exception if the command fails
+        subprocess.run(cmd, check=True)
+
+        console.print("[bold green]Success![/bold green] Studium has been updated.")
+    except subprocess.CalledProcessError as e:
+        console.print(
+            f"[bold red]Error:[/bold red] Update failed with exit code {e.returncode}."
+        )
+        console.print(
+            "Try running the command manually: [cyan]uv tool install git+https://github.com/mackrus/studium.git[/cyan]"
+        )
+    except FileNotFoundError:
+        console.print(
+            "[bold red]Error:[/bold red] 'uv' command not found. Please install uv first."
+        )
 
 
 if __name__ == "__main__":
