@@ -1,8 +1,11 @@
 import json
 import os
+import re
+import subprocess
 import webbrowser
 from datetime import datetime
 from enum import StrEnum
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import requests
@@ -17,6 +20,31 @@ app = typer.Typer(
     help="CLI tool for Uppsala University Canvas (Studium)",
     context_settings={"help_option_names": ["-h", "--help"]},
 )
+
+
+def get_current_version():
+    """Get the current version of the installed package."""
+    try:
+        return version("studium")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
+def get_latest_version():
+    """Fetch the latest version number from the repository on GitHub."""
+    url = "https://raw.githubusercontent.com/mackrus/studium/main/pyproject.toml"
+    try:
+        response = requests.get(url, timeout=5)
+        response.raise_for_status()
+        content = response.text
+        match = re.search(r'version = "(\d+\.\d+\.\d+)"', content)
+        if match:
+            return match.group(1)
+    except Exception:
+        return None
+    return None
+
+
 config_app = typer.Typer(
     help="Manage configuration and authentication",
     context_settings={"help_option_names": ["-h", "--help"]},
@@ -485,11 +513,37 @@ def assignments(
 
 
 @app.command()
-def update():
+def update(
+    reinstall: bool = typer.Option(
+        False, "--reinstall", "-r", help="Force reinstall even if already up to date"
+    ),
+):
     """Update the CLI to the latest version."""
-    import subprocess
-
     console.print("Checking for updates...")
+    current = get_current_version()
+    latest = get_latest_version()
+
+    if not reinstall:
+        if latest is None:
+            console.print(
+                "[bold yellow]Warning:[/bold yellow] Could not check for updates. Make sure you have an internet connection."
+            )
+            return
+
+        if current == latest:
+            console.print(
+                f"[bold green]You are already on the latest version ({current}).[/bold green]"
+            )
+            console.print("Use [cyan]--reinstall[/cyan] to force a reinstallation.")
+            return
+
+    if reinstall:
+        console.print("[bold yellow]Forcing reinstall...[/bold yellow]")
+    else:
+        console.print(f"Current version: [bold cyan]{current}[/bold cyan]")
+        console.print(f"Latest version: [bold green]{latest}[/bold green]")
+        console.print("Updating...")
+
     try:
         # Run uv tool install to update from the git repository
         # This is the standard way to update a tool installed via uv

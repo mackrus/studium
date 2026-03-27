@@ -118,11 +118,29 @@ def test_browser_latest(mock_headers, mocker, tmp_path):
     mock_open.assert_called_with("http://test.com")
 
 
-def test_update_command(mocker):
+def test_update_command_already_latest(mocker):
+    mocker.patch("studium.cli.get_current_version", return_value="0.2.2")
+    mocker.patch("studium.cli.get_latest_version", return_value="0.2.2")
     mock_run = mocker.patch("subprocess.run")
+
     result = runner.invoke(app, ["update"])
+
     assert result.exit_code == 0
     assert "Checking for updates..." in result.stdout
+    assert "already on the latest version" in result.stdout
+    mock_run.assert_not_called()
+
+
+def test_update_command_new_version(mocker):
+    mocker.patch("studium.cli.get_current_version", return_value="0.2.2")
+    mocker.patch("studium.cli.get_latest_version", return_value="0.2.3")
+    mock_run = mocker.patch("subprocess.run")
+
+    result = runner.invoke(app, ["update"])
+
+    assert result.exit_code == 0
+    assert "Checking for updates..." in result.stdout
+    assert "Updating..." in result.stdout
     mock_run.assert_called_once()
     # Check if 'uv', 'tool', 'install' are in the command args
     args = mock_run.call_args[0][0]
@@ -130,3 +148,19 @@ def test_update_command(mocker):
     assert "tool" in args
     assert "install" in args
     assert "studium.git" in args[3]
+
+
+def test_update_command_reinstall(mocker):
+    mocker.patch("studium.cli.get_current_version", return_value="0.2.2")
+    mocker.patch("studium.cli.get_latest_version", return_value="0.2.2")
+    mock_run = mocker.patch("subprocess.run")
+
+    result = runner.invoke(app, ["update", "--reinstall"])
+
+    assert result.exit_code == 0
+    assert "Forcing reinstall..." in result.stdout
+    mock_run.assert_called_once()
+    args = mock_run.call_args[0][0]
+    assert "uv" in args
+    assert "tool" in args
+    assert "install" in args
