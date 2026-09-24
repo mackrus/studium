@@ -15,6 +15,7 @@ module studium {
     ]
 
     export def "studium update" []
+    export def "studium browse" []
 
     export def "studium browser" [
         id: string = "latest" # Course ID, Assignment ID, or 'latest'

@@ -36,7 +36,16 @@ studium config set-token <YOUR_TOKEN>
 *(Configuration is stored in `~/.config/studium/.env`)*
 
 ## Usage
+ 
+### Interactive Browser
+The easiest way to navigate courses and browse content:
+```bash
+studium browse
+```
+*(Navigate with arrow keys or `hjkl`, exit with `q` or `Esc`)*
 
+### Commands
+ 
 Check your connection:
 ```bash
 studium config status

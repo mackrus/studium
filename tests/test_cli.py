@@ -118,6 +118,26 @@ def test_browser_latest(mock_headers, mocker, tmp_path):
     mock_open.assert_called_with("http://test.com")
 
 
+def test_fetch_categories(mock_headers, mocker):
+    from studium.cli import (
+        fetch_course_announcements,
+        fetch_course_files,
+        fetch_discussions,
+        fetch_pages,
+        fetch_quizzes,
+    )
+
+    mock_get = mocker.patch("requests.get")
+    mock_get.return_value.status_code = 200
+    mock_get.return_value.json.return_value = [{"id": 1, "title": "Item 1"}]
+
+    assert fetch_course_announcements(123) == [{"id": 1, "title": "Item 1"}]
+    assert fetch_discussions(123) == [{"id": 1, "title": "Item 1"}]
+    assert fetch_course_files(123) == [{"id": 1, "title": "Item 1"}]
+    assert fetch_pages(123) == [{"id": 1, "title": "Item 1"}]
+    assert fetch_quizzes(123) == [{"id": 1, "title": "Item 1"}]
+
+
 def test_update_command_already_latest(mocker):
     mocker.patch("studium.cli.get_current_version", return_value="0.2.2")
     mocker.patch("studium.cli.get_latest_version", return_value="0.2.2")

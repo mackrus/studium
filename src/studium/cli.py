@@ -1,86 +1,122 @@
 import json
 import os
-import re
 import subprocess
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import Any
 
+import prompt_toolkit
+import questionary
 import requests
 import typer
 from dotenv import load_dotenv, set_key
 from notifypy import Notify
+from packaging.version import parse as parse_version
+from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+from prompt_toolkit.keys import Keys
+from questionary import Style
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    DownloadColumn,
+    Progress,
+    SpinnerColumn,
+    TaskProgressColumn,
+    TextColumn,
+    TimeRemainingColumn,
+    TransferSpeedColumn,
+)
 from rich.table import Table
 
 # Initialize Typer and Rich for pretty terminal output
 app = typer.Typer(
-    help="CLI tool for Uppsala University Canvas (Studium)",
+    help="CLI for Canvas LMS (Uppsala University default)",
     context_settings={"help_option_names": ["-h", "--help"]},
+    no_args_is_help=True,
 )
 
-
-def get_current_version():
-    """Get the current version of the installed package."""
-    try:
-        return version("studium")
-    except PackageNotFoundError:
-        return "0.0.0"
-
-
-def get_latest_version():
-    """Fetch the latest version number from the repository on GitHub."""
-    url = "https://raw.githubusercontent.com/mackrus/studium/main/pyproject.toml"
-    try:
-        response = requests.get(url, timeout=5)
-        response.raise_for_status()
-        content = response.text
-        match = re.search(r'version = "(\d+\.\d+\.\d+)"', content)
-        if match:
-            return match.group(1)
-    except Exception:
-        return None
-    return None
-
-
-config_app = typer.Typer(
-    help="Manage configuration and authentication",
-    context_settings={"help_option_names": ["-h", "--help"]},
-)
-app.add_typer(config_app, name="config")
 console = Console()
-
-# Global state
-state = {"verbose": False}
-
-
-@app.callback()
-def main(
-    verbose: bool = typer.Option(
-        False, "--verbose", "-v", help="Enable verbose output."
-    ),
-):
-    """Studium CLI tool."""
-    if verbose:
-        state["verbose"] = True
-
 
 # Configuration setup
 CONFIG_DIR = Path.home() / ".config" / "studium"
 ENV_PATH = CONFIG_DIR / ".env"
 if not CONFIG_DIR.exists():
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-load_dotenv(ENV_PATH)
 
 # Cache setup
 CACHE_DIR = Path.home() / ".cache" / "studium"
 CACHE_FILE = CACHE_DIR / "assignments.json"
+UPDATE_CHECK_FILE = CACHE_DIR / "last_update_check.txt"
 
-# Using the official instructure domain for Uppsala University (Studium)
-BASE_URL = "https://uppsala.instructure.com/api/v1"
-BASE_WEB_URL = "https://uppsala.instructure.com"
+DEFAULT_BASE_URL = "https://uppsala.instructure.com"
+
+# Global state
+state = {"verbose": False}
+
+
+class CanvasClient:
+    """A persistent client for interacting with the Canvas API."""
+
+    def __init__(self):
+        self.session = requests.Session()
+        self._headers: dict[str, str] | None = None
+        self._base_url: str | None = None
+        self._api_url: str | None = None
+        # Load environment once
+        load_dotenv(ENV_PATH)
+
+    @property
+    def base_url(self) -> str:
+        if self._base_url is None:
+            self._base_url = os.getenv("CANVAS_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
+        return self._base_url
+
+    @property
+    def api_url(self) -> str:
+        if self._api_url is None:
+            self._api_url = f"{self.base_url}/api/v1"
+        return self._api_url
+
+    def get_headers(self) -> dict[str, str]:
+        if self._headers is None:
+            token = os.getenv("CANVAS_TOKEN")
+            if not token:
+                console.print(
+                    "[bold red]Error:[/bold red] CANVAS_TOKEN not found in .env."
+                )
+                console.print(
+                    "Run [bold cyan]studium config set-token <YOUR_TOKEN>[/bold cyan] to set it up."
+                )
+                raise typer.Exit(1)
+
+            token = token.strip().replace(" ", "")
+            if state["verbose"]:
+                console.print(
+                    f"[dim]Debug: Using token starting with {token[:4]}...[/dim]"
+                )
+
+            self._headers = {
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            }
+        return self._headers
+
+    def get(
+        self, endpoint: str, params: dict[str, Any] | None = None, **kwargs
+    ) -> requests.Response:
+        url = f"{self.api_url}/{endpoint.lstrip('/')}"
+        return requests.get(
+            url, headers=get_headers(), params=params, **kwargs
+        )
+
+    def get_full_url(self, url: str, **kwargs) -> requests.Response:
+        return requests.get(url, headers=get_headers(), **kwargs)
 
 
 class OutputFormat(StrEnum):
@@ -89,59 +125,154 @@ class OutputFormat(StrEnum):
     JSON = "json"
 
 
-def get_headers():
-    load_dotenv(ENV_PATH, override=True)
-    token = os.getenv("CANVAS_TOKEN")
-    if not token:
-        console.print("[bold red]Error:[/bold red] CANVAS_TOKEN not found in .env.")
-        console.print(
-            "Run [bold cyan]studium config set-token <YOUR_TOKEN>[/bold cyan] to set it up."
-        )
-        raise typer.Exit(1)
+# Global client instance
+client = CanvasClient()
 
-    # Clean the token (remove spaces, newlines, etc.)
-    token = token.strip().replace(" ", "")
 
-    if state["verbose"]:
-        console.print(f"[dim]Debug: Using token starting with {token[:4]}...[/dim]")
+def get_headers() -> dict[str, str]:
+    """Compatibility helper returning headers from client."""
+    return client.get_headers()
 
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    }
+
+def get_current_version():
+    """Get the current version of the installed package."""
+    try:
+        return version("studium-cli")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
+def get_latest_version():
+    """Fetch the latest version number from PyPI."""
+    url = "https://pypi.org/pypi/studium-cli/json"
+    try:
+        response = requests.get(url, timeout=2)
+        if response.status_code == 200:
+            return response.json()["info"]["version"]
+    except Exception:
+        return None
+    return None
+
+
+def check_for_updates():
+    """Check for updates if it's been more than 24 hours since the last check."""
+    # Ensure cache dir exists
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+    now = datetime.now().timestamp()
+    try:
+        if UPDATE_CHECK_FILE.exists():
+            last_check = float(UPDATE_CHECK_FILE.read_text().strip())
+            if now - last_check < 86400:  # 24 hours
+                return
+    except (ValueError, OSError):
+        pass
+
+    latest = get_latest_version()
+    if latest:
+        current = get_current_version()
+        if parse_version(latest) > parse_version(current):
+            console.print(
+                f"\n[bold yellow]󰚰 Update available:[/bold yellow] [cyan]{current}[/cyan] -> [bold green]{latest}[/bold green]"
+            )
+            console.print(
+                "[dim]Run [bold cyan]studium update[/bold cyan] to install the latest version.[/dim]\n"
+            )
+
+    # Save last check time
+    try:
+        UPDATE_CHECK_FILE.write_text(str(now))
+    except OSError:
+        pass
+
+
+config_app = typer.Typer(
+    help="Manage configuration and authentication",
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+app.add_typer(config_app, name="config")
+
+
+def version_callback(value: bool):
+    if value:
+        current = get_current_version()
+        console.print(f"studium-cli version: [bold cyan]{current}[/bold cyan]")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    version: bool = typer.Option(
+        None,
+        "--version",
+        "-V",
+        callback=version_callback,
+        is_eager=True,
+        help="Show the version and exit.",
+    ),
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v", help="Enable verbose output."
+    ),
+):
+    """Studium CLI tool."""
+    if verbose:
+        state["verbose"] = True
+
+    # Only check for updates when running main commands, not sub-apps or the update command itself
+    if ctx.invoked_subcommand not in ["update", "config", None]:
+        check_for_updates()
 
 
 @config_app.command("set-token")
 def set_token(token: str = typer.Argument(..., help="Your Canvas API token")):
     """Save the Canvas API token to the .env file."""
     set_key(ENV_PATH, "CANVAS_TOKEN", token)
+    # Reset cached headers
+    client._headers = None
     console.print("[bold green]Success![/bold green] Token saved to .env")
+
+
+@config_app.command("set-url")
+def set_url(
+    url: str = typer.Argument(
+        ..., help="Your Canvas base URL (e.g. https://canvas.instructure.com)"
+    ),
+):
+    """Save the Canvas base URL to the .env file."""
+    url = url.strip().rstrip("/")
+    set_key(ENV_PATH, "CANVAS_BASE_URL", url)
+    # Reset cached base URL
+    client._base_url = None
+    client._api_url = None
+    console.print(
+        f"[bold green]Success![/bold green] Base URL set to [cyan]{url}[/cyan]"
+    )
 
 
 @config_app.command("status")
 def status():
-    """Check if the token is configured and valid."""
-    # Reloading handled by get_headers
+    """Check if the token and URL are configured and valid."""
     try:
-        headers = get_headers()
-        token = os.getenv("CANVAS_TOKEN")
+        client.get_headers()
+        token = os.getenv("CANVAS_TOKEN", "")
+        url = client.base_url
     except typer.Exit:
         return
 
-    # Debug info (safe: only shows length and ends)
     masked_token = f"{token[:4]}...{token[-4:]}" if len(token) > 8 else "****"
+    console.print(f"[yellow]URL:[/yellow] {url}")
     console.print(
-        f"[yellow]Status:[/yellow] Token found (len: {len(token)}, {masked_token}), verifying..."
+        f"[yellow]Token:[/yellow] Found (len: {len(token)}, {masked_token}), verifying..."
     )
 
-    res = requests.get(f"{BASE_URL}/users/self", headers=headers)
+    res = client.get("users/self")
 
     if res.status_code == 200:
         user_data = res.json()
+        user_display = user_data.get("login_id") or f"ID: {user_data.get('id')}"
         console.print(
-            f"[bold green]Verified:[/bold green] Connected as {user_data.get('name')} ({user_data.get('login_id')})"
+            f"[bold green]Verified:[/bold green] Connected as {user_data.get('name')} ({user_display})"
         )
     else:
         console.print(
@@ -162,11 +293,8 @@ def status():
 
 
 def fetch_all_assignments(limit: int = 5):
-    """Fetch all upcoming assignments from Canvas API."""
-    headers = get_headers()
-    courses_res = requests.get(
-        f"{BASE_URL}/courses?enrollment_state=active", headers=headers
-    )
+    """Fetch all upcoming assignments from Canvas API in parallel."""
+    courses_res = client.get("courses", params={"enrollment_state": "active"})
 
     if courses_res.status_code != 200:
         console.print(
@@ -177,20 +305,17 @@ def fetch_all_assignments(limit: int = 5):
     courses = courses_res.json()
     all_assignments = []
 
-    for course in courses:
+    def fetch_course_assignments(course):
         if "id" not in course:
-            continue
+            return []
 
         params = {"bucket": "upcoming", "per_page": limit}
-        a_res = requests.get(
-            f"{BASE_URL}/courses/{course['id']}/assignments",
-            headers=headers,
-            params=params,
-        )
+        res = client.get(f"courses/{course['id']}/assignments", params=params)
 
-        if a_res.status_code == 200:
-            for a in a_res.json():
-                all_assignments.append(
+        course_assigns = []
+        if res.status_code == 200:
+            for a in res.json():
+                course_assigns.append(
                     {
                         "course_code": course.get("course_code", "Unknown Course"),
                         "course_name": course.get("name", "Unnamed Course"),
@@ -199,6 +324,13 @@ def fetch_all_assignments(limit: int = 5):
                         "html_url": a.get("html_url"),
                     }
                 )
+        return course_assigns
+
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        results = list(executor.map(fetch_course_assignments, courses))
+
+    for result in results:
+        all_assignments.extend(result)
 
     return {"last_updated": datetime.now().isoformat(), "assignments": all_assignments}
 
@@ -218,12 +350,7 @@ def notify(title: str, message: str):
 
 def fetch_announcements(limit: int = 5):
     """Fetch recent announcements from all active courses."""
-    headers = get_headers()
-    # Announcements are technically 'discussion_topics' with is_announcement=True
-    # but the /announcements endpoint is easier
-    courses_res = requests.get(
-        f"{BASE_URL}/courses?enrollment_state=active", headers=headers
-    )
+    courses_res = client.get("courses", params={"enrollment_state": "active"})
     if courses_res.status_code != 200:
         return []
 
@@ -232,7 +359,7 @@ def fetch_announcements(limit: int = 5):
         return []
 
     params = {"context_codes[]": context_codes, "per_page": limit}
-    res = requests.get(f"{BASE_URL}/announcements", headers=headers, params=params)
+    res = client.get("announcements", params=params)
 
     if res.status_code == 200:
         return [
@@ -246,6 +373,95 @@ def fetch_announcements(limit: int = 5):
             for a in res.json()
         ]
     return []
+
+
+def download_file(url: str, filename: str, destination_dir: Path):
+    """Download a file with progress bar."""
+    res = client.get_full_url(url, stream=True)
+    res.raise_for_status()
+
+    total_size = int(res.headers.get("content-length", 0))
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    file_path = destination_dir / filename
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        DownloadColumn(),
+        TransferSpeedColumn(),
+        TimeRemainingColumn(),
+    ) as progress:
+        task = progress.add_task(f"Downloading {filename}", total=total_size)
+        with open(file_path, "wb") as f:
+            for data in res.iter_content(chunk_size=1024):
+                f.write(data)
+                progress.update(task, advance=len(data))
+
+    console.print(f"[bold green]Success![/bold green] Downloaded to {file_path}")
+
+
+@app.command()
+def download(
+    file_id: int = typer.Argument(..., help="The ID of the file to download."),
+    output: Path = typer.Option(Path.cwd(), "--output", "-o", help="Output directory."),
+):
+    """Download a specific file by its Canvas ID."""
+    # Try fetching file info from Canvas API
+    res = client.get(f"files/{file_id}")
+    if res.status_code != 200:
+        console.print(f"[bold red]Error:[/bold red] File {file_id} not found.")
+        raise typer.Exit(1)
+
+    file_info = res.json()
+    download_url = file_info.get("url")
+    filename = file_info.get("display_name")
+
+    if not download_url:
+        console.print(
+            f"[bold red]Error:[/bold red] Could not get download URL for file {file_id}."
+        )
+        raise typer.Exit(1)
+
+    download_file(download_url, filename, output)
+
+
+def fetch_modules(course_id: int):
+    """Fetch all modules for a given course."""
+    res = client.get(f"courses/{course_id}/modules", params={"include[]": "items"})
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+@app.command()
+def modules(
+    course_id: int = typer.Argument(..., help="The ID of the course."),
+):
+    """List all modules and their items for a course."""
+    modules_data = fetch_modules(course_id)
+
+    if not modules_data:
+        console.print(f"[yellow]No modules found for course {course_id}.[/yellow]")
+        return
+
+    for module in modules_data:
+        table = Table(title=f"Module: {module['name']}")
+        table.add_column("Type", style="cyan")
+        table.add_column("Item Name")
+        table.add_column("ID", style="dim")
+
+        items = module.get("items", [])
+        for item in items:
+            table.add_row(
+                item["type"],
+                item["title"],
+                str(item.get("content_id") or item.get("id")),
+            )
+
+        console.print(table)
+        console.print()
 
 
 @app.command()
@@ -299,9 +515,7 @@ def sync(limit: int = typer.Option(5, help="Number of items per course.")):
 @app.command()
 def courses():
     """List all active courses."""
-    res = requests.get(
-        f"{BASE_URL}/courses?enrollment_state=active", headers=get_headers()
-    )
+    res = client.get("courses", params={"enrollment_state": "active"})
     if res.status_code != 200:
         console.print(
             f"[bold red]Error:[/bold red] Could not fetch courses (HTTP {res.status_code})."
@@ -317,7 +531,7 @@ def courses():
         if "course_code" in course:
             course_id = course["id"]
             name = course["name"]
-            url = f"{BASE_WEB_URL}/courses/{course_id}"
+            url = f"{client.base_url}/courses/{course_id}"
             # Rich supports OSC 8 terminal hyperlinks
             linked_name = f"[link={url}]{name}[/link]"
             table.add_row(str(course_id), course["course_code"], linked_name)
@@ -372,6 +586,490 @@ def announcements(
     console.print(table)
 
 
+def fetch_courses():
+    """Fetch all active courses."""
+    res = client.get("courses", params={"enrollment_state": "active"})
+    if res.status_code == 200:
+        return [c for c in res.json() if "course_code" in c]
+    return []
+
+
+def fetch_assignments(course_id: int):
+    """Fetch assignments for a course."""
+    res = client.get(f"courses/{course_id}/assignments", params={"per_page": 50})
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+def fetch_course_announcements(course_id: int):
+    """Fetch announcements for a specific course."""
+    res = client.get(
+        "announcements",
+        params={"context_codes[]": [f"course_{course_id}"], "per_page": 50},
+    )
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+def fetch_discussions(course_id: int):
+    """Fetch discussions for a specific course."""
+    res = client.get(f"courses/{course_id}/discussion_topics", params={"per_page": 50})
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+def fetch_course_files(course_id: int):
+    """Fetch files for a specific course."""
+    res = client.get(f"courses/{course_id}/files", params={"per_page": 50})
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+def fetch_pages(course_id: int):
+    """Fetch pages for a specific course."""
+    res = client.get(f"courses/{course_id}/pages", params={"per_page": 50})
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+def fetch_quizzes(course_id: int):
+    """Fetch quizzes for a specific course."""
+    res = client.get(f"courses/{course_id}/quizzes", params={"per_page": 50})
+    if res.status_code == 200:
+        return res.json()
+    return []
+
+
+def get_human_due_date(dt: datetime) -> str:
+    """Return a very human-friendly due date string."""
+    now = datetime.now().astimezone()
+    diff = dt.astimezone() - now
+    seconds = diff.total_seconds()
+
+    if seconds < 0:
+        return "Passed"
+
+    days = diff.days
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "Tomorrow"
+    if days < 7:
+        return f"in {days} days"
+    if days < 30:
+        weeks = days // 7
+        return f"in {weeks} week{'s' if weeks > 1 else ''}"
+
+    return dt.astimezone().strftime("%b %d")
+
+
+TYPE_ICONS = {
+    "File": "󰈔",
+    "Page": "󱔗",
+    "Assignment": "󰃭",
+    "Discussion": "󰭻",
+    "Quiz": "󰗑",
+    "ExternalUrl": "󰌷",
+    "ExternalTool": "󰓼",
+    "SubHeader": "󰓏",
+}
+
+# Custom style for a cleaner look
+custom_style = Style(
+    [
+        ("qmark", "fg:#673ab7 bold"),  # Hidden by qmark=""
+        ("question", "bold"),
+        ("answer", "fg:#00bcd4 bold"),
+        ("pointer", "fg:#ff9800 bold"),
+        ("highlighted", "fg:#ff9800 bold"),
+        ("selected", "fg:#00bcd4"),
+        ("separator", "fg:#cc5454"),
+        ("instruction", "fg:#888888 italic"),
+        ("text", ""),
+        ("disabled", "fg:#858585 italic"),
+    ]
+)
+
+
+def get_nav_kb():
+    """Custom keybindings for browse navigation."""
+    kb = KeyBindings()
+
+    @kb.add("q")
+    @kb.add("escape")
+    def _(event):
+        event.app.exit(result=None)
+
+    @kb.add("h")
+    def _(event):
+        # Map 'h' to the 'back' value used in our choices
+        event.app.exit(result="back")
+
+    @kb.add("l")
+    def _(event):
+        # Trigger enter to select the current item
+        event.app.key_processor.feed(
+            prompt_toolkit.key_binding.key_processor.KeyPress(Keys.Enter)
+        )
+
+    return kb
+
+
+def select_with_nav(message, choices, instruction):
+    """Helper to run questionary.select with custom navigation keybindings."""
+    q = questionary.select(
+        message,
+        choices=choices,
+        style=custom_style,
+        qmark="",
+        instruction=instruction,
+    )
+    # Merge custom keybindings with the default ones
+    q.application.key_bindings = merge_key_bindings(
+        [q.application.key_bindings, get_nav_kb()]
+    )
+    return q.ask()
+
+
+@app.command()
+def browse():
+    """Interactively browse courses, modules, and assignments."""
+    courses_data = fetch_courses()
+    if not courses_data:
+        console.print("[yellow]No active courses found.[/yellow]")
+        return
+
+    nav_instruction = "(arrows/hjkl to navigate, q/esc to exit)"
+
+    while True:
+        console.clear()
+        console.print("[bold cyan]󰗑 Studium Browser[/bold cyan]")
+        console.print("[dim]Select a course to begin[/dim]\n")
+
+        course_choices = [
+            questionary.Choice(
+                title=f" {c['course_code']} {c['name']}",
+                value=c,
+            )
+            for c in courses_data
+        ]
+        course_choices.append(questionary.Choice(title=" 󰈆 [ Exit ]", value="exit"))
+
+        selected_course = select_with_nav("Course:", course_choices, nav_instruction)
+
+        # Handle q/esc (None) or explicit exit
+        if selected_course in [None, "exit"]:
+            break
+
+        # 'h' at the top level should also exit
+        if selected_course == "back":
+            break
+
+        course_id = selected_course["id"]
+        course_code = selected_course["course_code"]
+
+        while True:
+            console.clear()
+            console.print(f"[bold cyan]󰗑 {course_code}[/bold cyan] [dim]>[/dim]")
+            console.print(f"[dim]{selected_course['name']}[/dim]\n")
+
+            category = select_with_nav(
+                "Navigate:",
+                [
+                    "󰏗 Modules",
+                    "󰃭 Assignments",
+                    "󰑫 Announcements",
+                    "󰭻 Discussions",
+                    "󰈔 Files",
+                    "󱔗 Pages",
+                    "󰗑 Quizzes",
+                    "󰌷 Open in Browser",
+                    "󰁮 Back",
+                ],
+                nav_instruction,
+            )
+
+            if category in [None, "󰁮 Back", "back"]:
+                break
+
+            if category == "󰌷 Open in Browser":
+                webbrowser.open(f"{client.base_url}/courses/{course_id}")
+                continue
+
+            if category == "󰏗 Modules":
+                modules_data = fetch_modules(course_id)
+                if not modules_data:
+                    console.print("[yellow]No modules found.[/yellow]")
+                    continue
+
+                while True:
+                    module_choices = [
+                        questionary.Choice(title=f" 󰏗 {m['name']}", value=m)
+                        for m in modules_data
+                    ]
+                    module_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_module = select_with_nav(
+                        "Module:", module_choices, nav_instruction
+                    )
+
+                    if selected_module in [None, "back"]:
+                        break
+
+                    while True:
+                        item_choices = []
+                        for i in selected_module.get("items", []):
+                            icon = TYPE_ICONS.get(i["type"], "󰅙")
+                            item_choices.append(
+                                questionary.Choice(
+                                    title=f" {icon} {i['title']}", value=i
+                                )
+                            )
+                        item_choices.append(
+                            questionary.Choice(title=" 󰁮 Back", value="back")
+                        )
+
+                        selected_item = select_with_nav(
+                            "Item:", item_choices, nav_instruction
+                        )
+
+                        if selected_item in [None, "back"]:
+                            break
+
+                        # Actions
+                        if selected_item["type"] == "File":
+                            action = select_with_nav(
+                                "Action:",
+                                [
+                                    "󰇚 Download",
+                                    "󰌷 Open in Browser",
+                                    "󰁮 Back",
+                                ],
+                                nav_instruction,
+                            )
+
+                            if action in [None, "󰁮 Back", "back"]:
+                                continue
+
+                            if action == "󰇚 Download":
+                                file_id = selected_item.get(
+                                    "content_id"
+                                ) or selected_item.get("id")
+                                res = client.get(f"files/{file_id}")
+                                if res.status_code == 200:
+                                    f_info = res.json()
+                                    download_file(
+                                        f_info["url"],
+                                        f_info["display_name"],
+                                        Path.cwd(),
+                                    )
+                                else:
+                                    console.print(
+                                        "[red]Could not fetch file info for download.[/red]"
+                                    )
+                            elif action == "󰌷 Open in Browser":
+                                webbrowser.open(selected_item["html_url"])
+                        elif selected_item["type"] == "SubHeader":
+                            continue
+                        else:
+                            webbrowser.open(selected_item["html_url"])
+
+            if category == "󰃭 Assignments":
+                assignments_data = fetch_assignments(course_id)
+                if not assignments_data:
+                    console.print("[yellow]No assignments found.[/yellow]")
+                    continue
+
+                while True:
+                    assign_choices = []
+                    for a in assignments_data:
+                        due_str = ""
+                        if a.get("due_at"):
+                            due_date = datetime.fromisoformat(
+                                a["due_at"].replace("Z", "+00:00")
+                            )
+                            due_str = f" ({get_human_due_date(due_date)})"
+                        assign_choices.append(
+                            questionary.Choice(
+                                title=f" 󰃭 {a['name']}{due_str}", value=a
+                            )
+                        )
+                    assign_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_assign = select_with_nav(
+                        "Assignment:", assign_choices, nav_instruction
+                    )
+
+                    if selected_assign in [None, "back"]:
+                        break
+
+                    webbrowser.open(selected_assign["html_url"])
+
+            if category == "󰑫 Announcements":
+                announcements_data = fetch_course_announcements(course_id)
+                if not announcements_data:
+                    console.print("[yellow]No announcements found.[/yellow]")
+                    continue
+
+                while True:
+                    announce_choices = []
+                    for a in announcements_data:
+                        posted_str = ""
+                        if a.get("posted_at"):
+                            try:
+                                dt = datetime.fromisoformat(
+                                    a["posted_at"].replace("Z", "+00:00")
+                                )
+                                posted_str = f" ({dt.astimezone().strftime('%b %d')})"
+                            except Exception:
+                                pass
+                        announce_choices.append(
+                            questionary.Choice(
+                                title=f" 󰑫 {a['title']}{posted_str}", value=a
+                            )
+                        )
+                    announce_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_announce = select_with_nav(
+                        "Announcement:", announce_choices, nav_instruction
+                    )
+
+                    if selected_announce in [None, "back"]:
+                        break
+
+                    webbrowser.open(selected_announce.get("html_url") or f"{client.base_url}/courses/{course_id}/announcements")
+
+            if category == "󰭻 Discussions":
+                discussions_data = fetch_discussions(course_id)
+                if not discussions_data:
+                    console.print("[yellow]No discussions found.[/yellow]")
+                    continue
+
+                while True:
+                    disc_choices = [
+                        questionary.Choice(title=f" 󰭻 {d['title']}", value=d)
+                        for d in discussions_data
+                    ]
+                    disc_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_disc = select_with_nav(
+                        "Discussion:", disc_choices, nav_instruction
+                    )
+
+                    if selected_disc in [None, "back"]:
+                        break
+
+                    webbrowser.open(selected_disc.get("html_url") or f"{client.base_url}/courses/{course_id}/discussion_topics")
+
+            if category == "󰈔 Files":
+                files_data = fetch_course_files(course_id)
+                if not files_data:
+                    console.print("[yellow]No files found.[/yellow]")
+                    continue
+
+                while True:
+                    file_choices = [
+                        questionary.Choice(
+                            title=f" 󰈔 {f.get('display_name', 'Untitled File')}",
+                            value=f,
+                        )
+                        for f in files_data
+                    ]
+                    file_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_file = select_with_nav(
+                        "File:", file_choices, nav_instruction
+                    )
+
+                    if selected_file in [None, "back"]:
+                        break
+
+                    action = select_with_nav(
+                        "Action:",
+                        [
+                            "󰇚 Download",
+                            "󰌷 Open in Browser",
+                            "󰁮 Back",
+                        ],
+                        nav_instruction,
+                    )
+
+                    if action in [None, "󰁮 Back", "back"]:
+                        continue
+
+                    if action == "󰇚 Download":
+                        download_file(
+                            selected_file["url"],
+                            selected_file.get("display_name", "downloaded_file"),
+                            Path.cwd(),
+                        )
+                    elif action == "󰌷 Open in Browser":
+                        webbrowser.open(selected_file.get("html_url") or selected_file.get("url"))
+
+            if category == "󱔗 Pages":
+                pages_data = fetch_pages(course_id)
+                if not pages_data:
+                    console.print("[yellow]No pages found.[/yellow]")
+                    continue
+
+                while True:
+                    page_choices = [
+                        questionary.Choice(title=f" 󱔗 {p.get('title', 'Untitled')}", value=p)
+                        for p in pages_data
+                    ]
+                    page_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_page = select_with_nav(
+                        "Page:", page_choices, nav_instruction
+                    )
+
+                    if selected_page in [None, "back"]:
+                        break
+
+                    webbrowser.open(selected_page.get("html_url") or f"{client.base_url}/courses/{course_id}/pages/{selected_page.get('url', '')}")
+
+            if category == "󰗑 Quizzes":
+                quizzes_data = fetch_quizzes(course_id)
+                if not quizzes_data:
+                    console.print("[yellow]No quizzes found.[/yellow]")
+                    continue
+
+                while True:
+                    quiz_choices = [
+                        questionary.Choice(title=f" 󰗑 {q.get('title', 'Untitled Quiz')}", value=q)
+                        for q in quizzes_data
+                    ]
+                    quiz_choices.append(
+                        questionary.Choice(title=" 󰁮 Back", value="back")
+                    )
+
+                    selected_quiz = select_with_nav(
+                        "Quiz:", quiz_choices, nav_instruction
+                    )
+
+                    if selected_quiz in [None, "back"]:
+                        break
+
+                    webbrowser.open(selected_quiz.get("html_url") or f"{client.base_url}/courses/{course_id}/quizzes/{selected_quiz.get('id', '')}")
+
+
 @app.command()
 def browser(
     id: str = typer.Argument(
@@ -379,7 +1077,7 @@ def browser(
     ),
 ):
     """Open a course or assignment in the browser."""
-    url = f"{BASE_WEB_URL}"
+    url = f"{client.base_url}"
 
     if id == "latest":
         if CACHE_FILE.exists():
@@ -405,7 +1103,7 @@ def browser(
         # Heuristic: IDs > 100000 are likely courses or assignments
         # In Canvas, /courses/ID or /assignments/ID works if you have the full URL,
         # but here we just try to guess if it's a course.
-        url = f"{BASE_WEB_URL}/courses/{id}"
+        url = f"{client.base_url}/courses/{id}"
 
     console.print(f"Opening [link={url}]{url}[/link]...")
     webbrowser.open(url)
@@ -514,40 +1212,47 @@ def assignments(
 
 @app.command()
 def update(
-    reinstall: bool = typer.Option(
-        False, "--reinstall", "-r", help="Force reinstall even if already up to date"
+    force: bool = typer.Option(
+        False, "--force", "-f", "--reinstall", "-r", help="Force reinstall even if already up to date"
     ),
 ):
-    """Update the CLI to the latest version."""
+    """Update the CLI to the latest version from PyPI."""
     console.print("Checking for updates...")
     current = get_current_version()
     latest = get_latest_version()
 
-    if not reinstall:
+    if not force:
         if latest is None:
             console.print(
                 "[bold yellow]Warning:[/bold yellow] Could not check for updates. Make sure you have an internet connection."
             )
             return
 
-        if current == latest:
+        if parse_version(current) >= parse_version(latest):
             console.print(
                 f"[bold green]You are already on the latest version ({current}).[/bold green]"
             )
-            console.print("Use [cyan]--reinstall[/cyan] to force a reinstallation.")
+            console.print("Use [cyan]--force[/cyan] to force a reinstallation.")
             return
 
-    if reinstall:
+    if force:
         console.print("[bold yellow]Forcing reinstall...[/bold yellow]")
-    else:
-        console.print(f"Current version: [bold cyan]{current}[/bold cyan]")
+
+    console.print(f"Current version: [bold cyan]{current}[/bold cyan]")
+    if latest:
         console.print(f"Latest version: [bold green]{latest}[/bold green]")
-        console.print("Updating...")
+
+    target_version = latest if latest else "latest"
+    console.print("Updating...")
+    console.print(f"Updating to [bold green]{target_version}[/bold green]...")
 
     try:
-        # Run uv tool install to update from the git repository
-        # This is the standard way to update a tool installed via uv
-        cmd = ["uv", "tool", "install", "git+https://github.com/mackrus/studium.git"]
+        # If installed via git repo or requested, use git repo install
+        cmd = ["uv", "tool", "install"]
+        if force:
+            cmd.append("--reinstall")
+        cmd.append("git+https://github.com/mackrus/studium.git")
+
         console.print(f"Running: [bold cyan]{' '.join(cmd)}[/bold cyan]")
 
         # We use check=True to raise an exception if the command fails
@@ -559,7 +1264,7 @@ def update(
             f"[bold red]Error:[/bold red] Update failed with exit code {e.returncode}."
         )
         console.print(
-            "Try running the command manually: [cyan]uv tool install git+https://github.com/mackrus/studium.git[/cyan]"
+            "Try running the command manually: [cyan]uv tool install studium-cli[/cyan]"
         )
     except FileNotFoundError:
         console.print(
