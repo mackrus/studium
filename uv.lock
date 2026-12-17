@@ -355,7 +355,7 @@ wheels = [
 
 [[package]]
 name = "studium-cli"
-version = "0.2.20"
+version = "0.2.21"
 source = { editable = "." }
 dependencies = [
     { name = "packaging" },
