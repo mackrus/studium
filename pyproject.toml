@@ -12,7 +12,6 @@ dependencies = [
     "requests>=2.31.0",
     "typer>=0.24.0",
     "rich>=14.0.0",
-    "notify-py>=0.3.43",
     "questionary>=2.0.1",
     "packaging>=24.0",
     "tatsu<5.13",

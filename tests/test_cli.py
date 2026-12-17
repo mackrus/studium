@@ -10,25 +10,26 @@ runner = CliRunner()
 
 @pytest.fixture
 def mock_headers(mocker):
+    mocker.patch("studium.cli.check_for_updates")
     return mocker.patch(
         "studium.cli.get_headers", return_value={"Authorization": "Bearer fake"}
     )
 
 
-def test_courses_error_no_token(mocker):
+def test_list_error_no_token(mocker):
     mocker.patch("studium.cli.get_headers", side_effect=SystemExit(1))
-    result = runner.invoke(app, ["courses"])
+    result = runner.invoke(app, ["list"])
     assert result.exit_code != 0
 
 
-def test_courses_success(mock_headers, mocker):
+def test_list_success(mock_headers, mocker):
     mock_get = mocker.patch("requests.get")
     mock_get.return_value.status_code = 200
     mock_get.return_value.json.return_value = [
         {"id": 1, "course_code": "TEST101", "name": "Intro to Testing"}
     ]
 
-    result = runner.invoke(app, ["courses"])
+    result = runner.invoke(app, ["list"])
     assert result.exit_code == 0
     assert "TEST101" in result.stdout
 
@@ -72,29 +73,6 @@ def test_assignments_overdue(mock_headers, mocker, tmp_path):
     result = runner.invoke(app, ["assignments", "--force"])
     assert result.exit_code == 0
     assert "OVERDUE" in result.stdout
-
-
-def test_sync_notification(mock_headers, mocker, tmp_path):
-    cache_file = tmp_path / "assignments.json"
-    mocker.patch("studium.cli.CACHE_FILE", cache_file)
-    mock_notify = mocker.patch("studium.cli.notify")
-
-    mocker.patch(
-        "studium.cli.fetch_all_assignments",
-        return_value={
-            "assignments": [{"html_url": "url1", "course_code": "C1", "name": "A1"}]
-        },
-    )
-    mocker.patch("studium.cli.fetch_announcements", return_value=[])
-
-    # First sync
-    runner.invoke(app, ["sync"])
-    assert mock_notify.call_count == 1
-
-    # Second sync (should NOT notify if same data)
-    mock_notify.reset_mock()
-    runner.invoke(app, ["sync"])
-    assert mock_notify.call_count == 0
 
 
 def test_browser_latest(mock_headers, mocker, tmp_path):
@@ -167,7 +145,7 @@ def test_update_command_new_version(mocker):
     assert "uv" in args
     assert "tool" in args
     assert "install" in args
-    assert "studium.git" in args[3]
+    assert "studium-cli" in args
 
 
 def test_update_command_reinstall(mocker):
@@ -186,7 +164,7 @@ def test_update_command_reinstall(mocker):
     assert "install" in args
 
 
-def test_courses_all_and_pagination(mock_headers, mocker):
+def test_list_all_and_pagination(mock_headers, mocker):
     mock_get = mocker.patch("requests.get")
     mock_get.side_effect = [
         mocker.Mock(
@@ -201,7 +179,7 @@ def test_courses_all_and_pagination(mock_headers, mocker):
         ),
     ]
 
-    result = runner.invoke(app, ["courses", "--all"])
+    result = runner.invoke(app, ["list", "--all"])
     assert result.exit_code == 0
     assert "C1" in result.stdout
     assert "C2" in result.stdout

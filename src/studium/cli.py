@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -14,7 +15,6 @@ import questionary
 import requests
 import typer
 from dotenv import load_dotenv, set_key
-from notifypy import Notify
 from packaging.version import parse as parse_version
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.keys import Keys
@@ -40,6 +40,7 @@ app = typer.Typer(
 )
 
 console = Console()
+err_console = Console(stderr=True)
 
 # Configuration setup
 CONFIG_DIR = Path.home() / ".config" / "studium"
@@ -141,7 +142,6 @@ class CanvasClient:
 
 class OutputFormat(StrEnum):
     TABLE = "table"
-    SKETCHYBAR = "sketchybar"
     JSON = "json"
 
 
@@ -174,36 +174,45 @@ def get_latest_version():
     return None
 
 
-def check_for_updates():
-    """Check for updates if it's been more than 24 hours since the last check."""
-    # Ensure cache dir exists
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-    now = datetime.now().timestamp()
-    try:
-        if UPDATE_CHECK_FILE.exists():
-            last_check = float(UPDATE_CHECK_FILE.read_text().strip())
-            if now - last_check < 86400:  # 24 hours
-                return
-    except (ValueError, OSError):
-        pass
-
+def _refresh_update_cache():
+    """Fetch latest version from PyPI and cache it."""
     latest = get_latest_version()
-    if latest:
-        current = get_current_version()
-        if parse_version(latest) > parse_version(current):
-            console.print(
-                f"\n[bold yellow]󰚰 Update available:[/bold yellow] [cyan]{current}[/cyan] -> [bold green]{latest}[/bold green]"
-            )
-            console.print(
-                "[dim]Run [bold cyan]studium update[/bold cyan] to install the latest version.[/dim]\n"
-            )
-
-    # Save last check time
+    if not latest:
+        return
     try:
-        UPDATE_CHECK_FILE.write_text(str(now))
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        UPDATE_CHECK_FILE.write_text(
+            json.dumps({"checked_at": datetime.now().timestamp(), "latest": latest})
+        )
     except OSError:
         pass
+
+
+def check_for_updates():
+    """Show cached update notice on stderr and refresh PyPI cache in background if stale."""
+    now = datetime.now().timestamp()
+    cached_latest: str | None = None
+    is_stale = True
+
+    try:
+        if UPDATE_CHECK_FILE.exists():
+            data = json.loads(UPDATE_CHECK_FILE.read_text())
+            if isinstance(data, dict):
+                cached_latest = data.get("latest")
+                last_check = float(data.get("checked_at", 0))
+                is_stale = (now - last_check) >= 86400
+    except (ValueError, OSError, json.JSONDecodeError):
+        is_stale = True
+
+    if cached_latest and parse_version(cached_latest) > parse_version(get_current_version()):
+        current = get_current_version()
+        err_console.print(
+            f"[bold yellow]Update available:[/bold yellow] [cyan]{current}[/cyan] -> [bold green]{cached_latest}[/bold green] "
+            "[dim](run [bold cyan]studium update[/bold cyan])[/dim]"
+        )
+
+    if is_stale:
+        threading.Thread(target=_refresh_update_cache, daemon=True).start()
 
 
 config_app = typer.Typer(
@@ -355,19 +364,6 @@ def fetch_all_assignments(limit: int = 5):
     return {"last_updated": datetime.now().isoformat(), "assignments": all_assignments}
 
 
-def notify(title: str, message: str):
-    """Send a cross-platform desktop notification."""
-    try:
-        notification = Notify()
-        notification.title = title
-        notification.message = message
-        notification.application_name = "Studium"
-        notification.send()
-    except Exception as e:
-        if state["verbose"]:
-            console.print(f"[dim red]Debug: Notification error: {e}[/dim red]")
-
-
 def fetch_announcements(limit: int = 5):
     """Fetch recent announcements from all active courses."""
     courses_res = client.get("courses", params={"enrollment_state": "active"})
@@ -484,56 +480,8 @@ def modules(
         console.print()
 
 
-@app.command()
-def sync(limit: int = typer.Option(5, help="Number of items per course.")):
-    """Fetch data, update cache, and notify of new items."""
-    # Load old data for comparison
-    old_data = {}
-    if CACHE_FILE.exists():
-        try:
-            with open(CACHE_FILE) as f:
-                old_data = json.load(f)
-        except Exception:
-            pass
-
-    # Fetch new data
-    new_assignments_data = fetch_all_assignments(limit)
-    new_announcements = fetch_announcements(limit)
-
-    if not new_assignments_data:
-        raise typer.Exit(1)
-
-    full_data = {
-        "last_updated": datetime.now().isoformat(),
-        "assignments": new_assignments_data["assignments"],
-        "announcements": new_announcements,
-    }
-
-    # Compare and notify
-    old_assign_ids = {a.get("html_url") for a in old_data.get("assignments", [])}
-    for a in full_data["assignments"]:
-        if a.get("html_url") not in old_assign_ids:
-            notify("New Assignment", f"[{a['course_code']}] {a['name']}")
-
-    old_announce_ids = {a.get("id") for a in old_data.get("announcements", [])}
-    for a in full_data["announcements"]:
-        if a.get("id") not in old_announce_ids:
-            notify("New Announcement", f"{a['title']}")
-
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(CACHE_FILE, "w") as f:
-        json.dump(full_data, f, indent=2)
-
-    console.print(
-        "[bold green]Success![/bold green] Sync complete. Notification check finished."
-    )
-    # Trigger sketchybar update (macOS only)
-    if os.uname().sysname == "Darwin":
-        os.system("which sketchybar > /dev/null && sketchybar --trigger studium_update")
-
-
-@app.command()
-def courses(
+@app.command("list")
+def list_courses(
     show_all: bool = typer.Option(
         False, "--all", "-a", help="Include completed and non-active courses."
     ),
@@ -1210,14 +1158,6 @@ def assignments(
 
     if format == OutputFormat.JSON:
         console.print_json(json.dumps(data))
-    elif format == OutputFormat.SKETCHYBAR:
-        count = len(assignments_list)
-        # Use an icon + count format for Sketchybar
-        icon = "󰑫"
-        if count == 0:
-            console.print(f"{icon} 0")
-        else:
-            console.print(f"{icon} {count}")
     else:
         # Default: Table
         table = Table(
@@ -1309,11 +1249,10 @@ def update(
     console.print(f"Updating to [bold green]{target_version}[/bold green]...")
 
     try:
-        # If installed via git repo or requested, use git repo install
-        cmd = ["uv", "tool", "install"]
+        cmd = ["uv", "tool", "install", "--upgrade"]
         if force:
             cmd.append("--reinstall")
-        cmd.append("git+https://github.com/mackrus/studium.git")
+        cmd.append("studium-cli")
 
         console.print(f"Running: [bold cyan]{' '.join(cmd)}[/bold cyan]")
 
