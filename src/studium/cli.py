@@ -1,7 +1,8 @@
+import atexit
 import json
 import os
 import subprocess
-import threading
+import sys
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -216,8 +217,15 @@ def _refresh_update_cache():
         pass
 
 
+def _print_update_notice(current: str, latest: str):
+    err_console.print(
+        f"[bold yellow]Update available:[/bold yellow] [cyan]{current}[/cyan] -> [bold green]{latest}[/bold green] "
+        "[dim](run [bold cyan]studium update[/bold cyan])[/dim]"
+    )
+
+
 def check_for_updates():
-    """Show cached update notice on stderr and refresh PyPI cache in background if stale."""
+    """Schedule cached update notice on exit and refresh PyPI cache in detached process if stale."""
     now = datetime.now().timestamp()
     cached_latest: str | None = None
     is_stale = True
@@ -232,15 +240,26 @@ def check_for_updates():
     except (ValueError, OSError, json.JSONDecodeError):
         is_stale = True
 
-    if cached_latest and parse_version(cached_latest) > parse_version(get_current_version()):
+    if cached_latest and sys.stderr.isatty():
         current = get_current_version()
-        err_console.print(
-            f"[bold yellow]Update available:[/bold yellow] [cyan]{current}[/cyan] -> [bold green]{cached_latest}[/bold green] "
-            "[dim](run [bold cyan]studium update[/bold cyan])[/dim]"
-        )
+        if parse_version(cached_latest) > parse_version(current):
+            atexit.register(_print_update_notice, current, cached_latest)
 
     if is_stale:
-        threading.Thread(target=_refresh_update_cache, daemon=True).start()
+        try:
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "from studium.cli import _refresh_update_cache; _refresh_update_cache()",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            pass
 
 
 config_app = typer.Typer(
