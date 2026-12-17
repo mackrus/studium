@@ -746,9 +746,9 @@ def select_with_nav(message, choices, instruction):
     return q.ask()
 
 
-@app.command()
-def browse():
-    """Interactively browse courses, modules, and assignments."""
+@app.command("explore")
+def explore():
+    """Interactively explore courses, modules, files, and assignments."""
     courses_data = fetch_courses()
     if not courses_data:
         console.print("[yellow]No active courses found.[/yellow]")
@@ -1080,8 +1080,8 @@ def browse():
                     webbrowser.open(selected_quiz.get("html_url") or f"{client.base_url}/courses/{course_id}/quizzes/{selected_quiz.get('id', '')}")
 
 
-@app.command()
-def browser(
+@app.command("open")
+def open_in_browser(
     id: str = typer.Argument(
         "latest", help="Course ID, Assignment ID, or 'latest' for closest deadline."
     ),
@@ -1107,7 +1107,7 @@ def browser(
                     )
                     url = latest.get("html_url", url)
         else:
-            console.print("[yellow]Cache not found. Run 'studium sync' first.[/yellow]")
+            console.print("[yellow]Cache not found. Run 'studium assignments --force' first.[/yellow]")
             return
     elif id.isdigit():
         # Heuristic: IDs > 100000 are likely courses or assignments

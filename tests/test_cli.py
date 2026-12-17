@@ -75,7 +75,7 @@ def test_assignments_overdue(mock_headers, mocker, tmp_path):
     assert "OVERDUE" in result.stdout
 
 
-def test_browser_latest(mock_headers, mocker, tmp_path):
+def test_open_latest(mock_headers, mocker, tmp_path):
     cache_file = tmp_path / "assignments.json"
     mocker.patch("studium.cli.CACHE_FILE", cache_file)
     import json
@@ -91,7 +91,7 @@ def test_browser_latest(mock_headers, mocker, tmp_path):
         )
 
     mock_open = mocker.patch("webbrowser.open")
-    result = runner.invoke(app, ["browser", "latest"])
+    result = runner.invoke(app, ["open", "latest"])
     assert result.exit_code == 0
     mock_open.assert_called_with("http://test.com")
 
