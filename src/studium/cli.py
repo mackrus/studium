@@ -1344,10 +1344,11 @@ def update(
     console.print(f"Updating to [bold green]{target_version}[/bold green]...")
 
     try:
-        cmd = ["uv", "tool", "install", "--upgrade"]
+        pkg = f"studium-cli=={latest}" if latest else "studium-cli"
+        cmd = ["uv", "tool", "install", "--refresh-package", "studium-cli", "--upgrade"]
         if force:
             cmd.append("--reinstall")
-        cmd.append("studium-cli")
+        cmd.append(pkg)
 
         console.print(f"Running: [bold cyan]{' '.join(cmd)}[/bold cyan]")
 
