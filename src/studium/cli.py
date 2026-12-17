@@ -834,8 +834,17 @@ def explore():
                         break
 
                     while True:
+                        module_items = selected_module.get("items", [])
+                        file_items = [i for i in module_items if i.get("type") == "File"]
                         item_choices = []
-                        for i in selected_module.get("items", []):
+                        if file_items:
+                            item_choices.append(
+                                questionary.Choice(
+                                    title=f" 󰇚 Download all ({len(file_items)} files)",
+                                    value="download_all",
+                                )
+                            )
+                        for i in module_items:
                             icon = TYPE_ICONS.get(i["type"], "󰅙")
                             item_choices.append(
                                 questionary.Choice(
@@ -852,6 +861,19 @@ def explore():
 
                         if selected_item in [None, "back"]:
                             break
+
+                        if selected_item == "download_all":
+                            for fi in file_items:
+                                fid = fi.get("content_id") or fi.get("id")
+                                res = client.get(f"files/{fid}")
+                                if res.status_code == 200:
+                                    f_info = res.json()
+                                    download_file(
+                                        f_info["url"],
+                                        f_info["display_name"],
+                                        Path.cwd(),
+                                    )
+                            continue
 
                         # Actions
                         if selected_item["type"] == "File":
@@ -993,14 +1015,18 @@ def explore():
                 while True:
                     file_choices = [
                         questionary.Choice(
-                            title=f" 󰈔 {f.get('display_name', 'Untitled File')}",
-                            value=f,
-                        )
-                        for f in files_data
+                            title=f" 󰇚 Download all ({len(files_data)} files)",
+                            value="download_all",
+                        ),
+                        *(
+                            questionary.Choice(
+                                title=f" 󰈔 {f.get('display_name', 'Untitled File')}",
+                                value=f,
+                            )
+                            for f in files_data
+                        ),
+                        questionary.Choice(title=" 󰁮 Back", value="back"),
                     ]
-                    file_choices.append(
-                        questionary.Choice(title=" 󰁮 Back", value="back")
-                    )
 
                     selected_file = select_with_nav(
                         "File:", file_choices, nav_instruction
@@ -1008,6 +1034,15 @@ def explore():
 
                     if selected_file in [None, "back"]:
                         break
+
+                    if selected_file == "download_all":
+                        for f in files_data:
+                            download_file(
+                                f["url"],
+                                f.get("display_name", "downloaded_file"),
+                                Path.cwd(),
+                            )
+                        continue
 
                     action = select_with_nav(
                         "Action:",
