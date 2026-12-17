@@ -75,7 +75,6 @@ app = typer.Typer(
     cls=AliasGroup,
     help="CLI for Canvas LMS (Uppsala University default)",
     context_settings={"help_option_names": ["-h", "--help"]},
-    no_args_is_help=True,
 )
 
 console = Console()
@@ -286,7 +285,7 @@ def version_callback(value: bool):
         raise typer.Exit()
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     version: bool = typer.Option(
@@ -306,8 +305,12 @@ def main(
         state["verbose"] = True
 
     # Only check for updates when running main commands, not sub-apps or the update command itself
-    if ctx.invoked_subcommand not in ["update", "config", None]:
+    if ctx.invoked_subcommand not in ["update", "config"]:
         check_for_updates()
+
+    if ctx.invoked_subcommand is None:
+        console.print(ctx.get_help())
+        raise typer.Exit()
 
 
 @config_app.command("set-token")
