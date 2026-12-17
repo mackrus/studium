@@ -48,12 +48,22 @@ COMMAND_ALIASES = {
 }
 
 
+REVERSE_ALIASES = {v: k for k, v in COMMAND_ALIASES.items()}
+
+
 class AliasGroup(TyperGroup):
     """Resolve short command aliases (e.g. 'ls' -> 'list', 'e' -> 'explore')."""
 
     def get_command(self, ctx, cmd_name):
-        cmd_name = COMMAND_ALIASES.get(cmd_name, cmd_name)
-        return super().get_command(ctx, cmd_name)
+        canonical = COMMAND_ALIASES.get(cmd_name, cmd_name)
+        cmd = super().get_command(ctx, canonical)
+        if cmd is not None and canonical in REVERSE_ALIASES:
+            alias_tag = f"(alias: {REVERSE_ALIASES[canonical]})"
+            if cmd.help and alias_tag not in cmd.help:
+                cmd.help = f"{cmd.help} {alias_tag}"
+            if cmd.short_help and alias_tag not in cmd.short_help:
+                cmd.short_help = f"{cmd.short_help} {alias_tag}"
+        return cmd
 
     def resolve_command(self, ctx, args):
         _, cmd, args = super().resolve_command(ctx, args)
