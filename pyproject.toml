@@ -1,6 +1,6 @@
 [project]
 name = "studium-cli"
-version = "0.2.19"
+version = "0.2.20"
 description = "CLI tool for Uppsala University Canvas (Studium)"
 readme = "README.md"
 requires-python = ">=3.12"
