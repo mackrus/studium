@@ -184,3 +184,43 @@ def test_update_command_reinstall(mocker):
     assert "uv" in args
     assert "tool" in args
     assert "install" in args
+
+
+def test_courses_all_and_pagination(mock_headers, mocker):
+    mock_get = mocker.patch("requests.get")
+    mock_get.side_effect = [
+        mocker.Mock(
+            status_code=200,
+            links={"next": {"url": "https://uppsala.instructure.com/api/v1/courses?page=2"}},
+            json=lambda: [{"id": 1, "course_code": "C1", "name": "Course 1"}],
+        ),
+        mocker.Mock(
+            status_code=200,
+            links={},
+            json=lambda: [{"id": 2, "course_code": "C2", "name": "Course 2"}],
+        ),
+    ]
+
+    result = runner.invoke(app, ["courses", "--all"])
+    assert result.exit_code == 0
+    assert "C1" in result.stdout
+    assert "C2" in result.stdout
+    first_call_params = mock_get.call_args_list[0].kwargs["params"]
+    assert "enrollment_state" not in first_call_params
+
+
+def test_files_command_with_search(mock_headers, mocker):
+    mock_get = mocker.patch("requests.get")
+    mock_get.return_value = mocker.Mock(
+        status_code=200,
+        links={},
+        json=lambda: [
+            {"id": 10, "display_name": "Exam_2025.pdf", "size": 2048},
+            {"id": 11, "display_name": "Lecture1.pdf", "size": 1024},
+        ],
+    )
+
+    result = runner.invoke(app, ["files", "123", "--search", "exam"])
+    assert result.exit_code == 0
+    assert "Exam_2025.pdf" in result.stdout
+    assert "Lecture1.pdf" not in result.stdout

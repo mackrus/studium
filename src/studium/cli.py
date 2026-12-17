@@ -118,6 +118,26 @@ class CanvasClient:
     def get_full_url(self, url: str, **kwargs) -> requests.Response:
         return requests.get(url, headers=get_headers(), **kwargs)
 
+    def get_all(
+        self, endpoint: str, params: dict[str, Any] | None = None, **kwargs
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Fetch all paginated items from a Canvas list endpoint."""
+        req_params = {"per_page": 100, **(params or {})}
+        res = self.get(endpoint, params=req_params, **kwargs)
+        if res.status_code != 200:
+            return [], res.status_code
+
+        items: list[dict[str, Any]] = list(res.json())
+        while isinstance(getattr(res, "links", None), dict):
+            next_url = res.links.get("next", {}).get("url")
+            if not next_url:
+                break
+            res = self.get_full_url(next_url, **kwargs)
+            if res.status_code != 200:
+                break
+            items.extend(res.json())
+        return items, 200
+
 
 class OutputFormat(StrEnum):
     TABLE = "table"
@@ -429,10 +449,10 @@ def download(
 
 def fetch_modules(course_id: int):
     """Fetch all modules for a given course."""
-    res = client.get(f"courses/{course_id}/modules", params={"include[]": "items"})
-    if res.status_code == 200:
-        return res.json()
-    return []
+    items, status_code = client.get_all(
+        f"courses/{course_id}/modules", params={"include[]": "items"}
+    )
+    return items if status_code == 200 else []
 
 
 @app.command()
@@ -513,21 +533,26 @@ def sync(limit: int = typer.Option(5, help="Number of items per course.")):
 
 
 @app.command()
-def courses():
-    """List all active courses."""
-    res = client.get("courses", params={"enrollment_state": "active"})
-    if res.status_code != 200:
+def courses(
+    show_all: bool = typer.Option(
+        False, "--all", "-a", help="Include completed and non-active courses."
+    ),
+):
+    """List courses (active by default, or all with --all)."""
+    params = {} if show_all else {"enrollment_state": "active"}
+    course_list, status_code = client.get_all("courses", params=params)
+    if status_code != 200:
         console.print(
-            f"[bold red]Error:[/bold red] Could not fetch courses (HTTP {res.status_code})."
+            f"[bold red]Error:[/bold red] Could not fetch courses (HTTP {status_code})."
         )
         raise typer.Exit(1)
 
-    table = Table(title="Active Courses")
+    table = Table(title="All Courses" if show_all else "Active Courses")
     table.add_column("ID", style="cyan")
     table.add_column("Course Code", style="magenta")
     table.add_column("Name")
 
-    for course in res.json():
+    for course in course_list:
         if "course_code" in course:
             course_id = course["id"]
             name = course["name"]
@@ -588,9 +613,9 @@ def announcements(
 
 def fetch_courses():
     """Fetch all active courses."""
-    res = client.get("courses", params={"enrollment_state": "active"})
-    if res.status_code == 200:
-        return [c for c in res.json() if "course_code" in c]
+    items, status_code = client.get_all("courses", params={"enrollment_state": "active"})
+    if status_code == 200:
+        return [c for c in items if "course_code" in c]
     return []
 
 
@@ -623,10 +648,47 @@ def fetch_discussions(course_id: int):
 
 def fetch_course_files(course_id: int):
     """Fetch files for a specific course."""
-    res = client.get(f"courses/{course_id}/files", params={"per_page": 50})
-    if res.status_code == 200:
-        return res.json()
-    return []
+    items, status_code = client.get_all(f"courses/{course_id}/files")
+    return items if status_code == 200 else []
+
+
+@app.command()
+def files(
+    course_id: int = typer.Argument(..., help="The ID of the course."),
+    search: str | None = typer.Option(
+        None, "--search", "-s", help="Filter files by name (case-insensitive)."
+    ),
+):
+    """List all files in a course's Files tab."""
+    file_list = fetch_course_files(course_id)
+    if search:
+        q = search.lower()
+        file_list = [
+            f
+            for f in file_list
+            if q in (f.get("display_name") or f.get("filename") or "").lower()
+        ]
+
+    if not file_list:
+        console.print(f"[yellow]No files found for course {course_id}.[/yellow]")
+        return
+
+    table = Table(title=f"Files for Course {course_id}")
+    table.add_column("ID", style="cyan")
+    table.add_column("Name")
+    table.add_column("Size", justify="right", style="dim")
+
+    for f in file_list:
+        name = f.get("display_name") or f.get("filename") or "Unknown"
+        size_bytes = f.get("size") or 0
+        size_str = (
+            f"{size_bytes / (1024 * 1024):.1f} MB"
+            if size_bytes >= 1024 * 1024
+            else f"{size_bytes / 1024:.0f} KB"
+        )
+        table.add_row(str(f["id"]), name, size_str)
+
+    console.print(table)
 
 
 def fetch_pages(course_id: int):
