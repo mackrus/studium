@@ -16,6 +16,7 @@ import requests
 import typer
 from dotenv import load_dotenv, set_key
 from packaging.version import parse as parse_version
+from typer.core import TyperGroup
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.keys import Keys
 from questionary import Style
@@ -32,8 +33,35 @@ from rich.progress import (
 )
 from rich.table import Table
 
+COMMAND_ALIASES = {
+    "ls": "list",
+    "e": "explore",
+    "c": "config",
+    "dl": "download",
+    "m": "modules",
+    "f": "files",
+    "a": "assignments",
+    "an": "announcements",
+    "o": "open",
+    "u": "update",
+}
+
+
+class AliasGroup(TyperGroup):
+    """Resolve short command aliases (e.g. 'ls' -> 'list', 'e' -> 'explore')."""
+
+    def get_command(self, ctx, cmd_name):
+        cmd_name = COMMAND_ALIASES.get(cmd_name, cmd_name)
+        return super().get_command(ctx, cmd_name)
+
+    def resolve_command(self, ctx, args):
+        _, cmd, args = super().resolve_command(ctx, args)
+        return cmd.name, cmd, args
+
+
 # Initialize Typer and Rich for pretty terminal output
 app = typer.Typer(
+    cls=AliasGroup,
     help="CLI for Canvas LMS (Uppsala University default)",
     context_settings={"help_option_names": ["-h", "--help"]},
     no_args_is_help=True,

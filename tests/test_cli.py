@@ -202,3 +202,20 @@ def test_files_command_with_search(mock_headers, mocker):
     assert result.exit_code == 0
     assert "Exam_2025.pdf" in result.stdout
     assert "Lecture1.pdf" not in result.stdout
+
+
+def test_command_aliases(mock_headers, mocker):
+    mock_get = mocker.patch("requests.get")
+    mock_get.return_value = mocker.Mock(
+        status_code=200,
+        links={},
+        json=lambda: [{"id": 1, "course_code": "TEST101", "name": "Intro"}],
+    )
+
+    res_ls = runner.invoke(app, ["ls"])
+    assert res_ls.exit_code == 0
+    assert "TEST101" in res_ls.stdout
+
+    res_c = runner.invoke(app, ["c", "--help"])
+    assert res_c.exit_code == 0
+    assert "set-token" in res_c.stdout
